@@ -42,7 +42,7 @@ function setStatus(message, isError = false) {
 function applyTheme(dark) {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   themeToggleBtn.setAttribute('aria-pressed', String(dark));
-  themeToggleBtn.textContent = dark ? 'Light theme' : 'Dark theme';
+  themeToggleBtn.textContent = dark ? 'Light mode' : 'Dark mode';
 }
 
 function initTheme() {
@@ -51,49 +51,49 @@ function initTheme() {
   applyTheme(prefersDark);
 }
 
-function makeBadge(severity) {
-  return el('span', `badge sev-${severity}`, severity.toUpperCase());
+function makeSeverityTag(severity) {
+  return el('span', `sev-tag sev-${severity}`, severity.toUpperCase());
 }
 
 function renderSummary(report) {
   clearNode(summaryCards);
   const { summary, owner } = report;
 
-  const cards = [
+  const items = [
     {
-      label: 'Overall Risk',
-      value: `${summary.overall_score}/100`,
+      label: 'Current risk',
+      value: `${summary.overall_score} / 100 `,
       badge: summary.rating,
-      note: `Owner: ${owner}`,
+      sub: `Owner: ${owner}`,
     },
     {
-      label: 'Projected After Tightening',
-      value: `${summary.projected_score}/100`,
+      label: 'After suggested fixes',
+      value: `${summary.projected_score} / 100 `,
       badge: summary.projected_rating,
-      note: `Score reduction: ${summary.overall_score - summary.projected_score} pts`,
+      sub: `${summary.overall_score - summary.projected_score} pt reduction`,
     },
     {
-      label: 'Agents Audited',
+      label: 'Agents',
       value: String(summary.agents),
-      note: `${summary.findings} total finding${summary.findings === 1 ? '' : 's'}`,
+      sub: `${summary.findings} finding${summary.findings === 1 ? '' : 's'} total`,
     },
     {
-      label: 'Severity Breakdown',
-      value: `${summary.counts.critical}C / ${summary.counts.high}H`,
-      note: `${summary.counts.medium} Medium, ${summary.counts.low} Low`,
+      label: 'Counts by severity',
+      value: `${summary.counts.critical} critical, ${summary.counts.high} high`,
+      sub: `${summary.counts.medium} medium, ${summary.counts.low} low`,
     },
   ];
 
-  for (const item of cards) {
-    const card = el('div', 'metric-card');
-    card.appendChild(el('div', 'metric-label', item.label));
-    const valRow = el('div', 'metric-value', `${item.value} `);
+  for (const item of items) {
+    const group = el('div', 'summary-item');
+    group.appendChild(el('dt', '', item.label));
+    const dd = el('dd', '', item.value);
     if (item.badge) {
-      valRow.appendChild(makeBadge(item.badge));
+      dd.appendChild(makeSeverityTag(item.badge));
     }
-    card.appendChild(valRow);
-    card.appendChild(el('div', 'metric-note', item.note));
-    summaryCards.appendChild(card);
+    dd.appendChild(el('span', 'summary-sub', item.sub));
+    group.appendChild(dd);
+    summaryCards.appendChild(group);
   }
 }
 
@@ -101,48 +101,47 @@ function renderAgents(report) {
   clearNode(agentsContainer);
 
   for (const agent of report.agents) {
-    const card = el('article', 'agent-card');
+    const row = el('article', 'agent-row');
 
-    const header = el('div', 'agent-card-header');
-    header.appendChild(el('h3', 'agent-title', `${agent.name} — ${agent.score}/100`));
-    header.appendChild(makeBadge(agent.rating));
-    card.appendChild(header);
+    const head = el('div', 'agent-head');
+    head.appendChild(el('h3', 'agent-name', `${agent.name} — ${agent.score}/100`));
+    head.appendChild(makeSeverityTag(agent.rating));
+    row.appendChild(head);
 
-    const capsWrap = el('div', 'cap-list');
-    if (agent.effective_capabilities.length === 0) {
-      capsWrap.appendChild(el('span', 'cap-chip', 'capabilities: none'));
-    } else {
-      for (const cap of agent.effective_capabilities) {
-        const via = cap.delegated && !cap.own ? ` via ${cap.firstHops.join(', ')}` : '';
-        capsWrap.appendChild(
-          el('span', 'cap-chip', `${cap.capability} (${cap.ungated ? 'ungated' : 'gated'}${via})`)
-        );
-      }
-    }
-    card.appendChild(capsWrap);
+    const capSummary =
+      agent.effective_capabilities.length === 0
+        ? 'Effective capabilities: none'
+        : 'Effective capabilities: ' +
+          agent.effective_capabilities
+            .map((c) => {
+              const via = c.delegated && !c.own ? ` via ${c.firstHops.join(', ')}` : '';
+              return `${c.capability} [${c.ungated ? 'ungated' : 'gated'}${via}]`;
+            })
+            .join(', ');
+    row.appendChild(el('p', 'agent-caps', capSummary));
 
     if (agent.findings.length === 0) {
-      card.appendChild(el('p', 'finding-detail', 'No security findings for this agent.'));
+      row.appendChild(el('p', 'finding-text', 'No findings.'));
     } else {
-      const list = el('ul', 'findings-list');
+      const list = el('ul', 'findings-table');
       for (const f of agent.findings) {
-        const li = el('li', `finding-item sev-${f.severity}`);
-        const head = el('div', 'finding-head');
-        head.appendChild(makeBadge(f.severity));
-        head.appendChild(el('span', 'finding-id', f.id));
-        head.appendChild(el('strong', '', f.title));
-        li.appendChild(head);
-        li.appendChild(el('p', 'finding-detail', f.detail));
-        li.appendChild(el('p', 'finding-fix', `Fix: ${f.fix}`));
+        const li = el('li', `finding-row sev-${f.severity}`);
+        const titleLine = el('div', 'finding-title-line');
+        titleLine.appendChild(makeSeverityTag(f.severity));
+        titleLine.appendChild(el('span', 'finding-code', f.id));
+        titleLine.appendChild(el('strong', '', f.title));
+        li.appendChild(titleLine);
+        li.appendChild(el('p', 'finding-text', f.detail));
+        li.appendChild(el('p', 'finding-meta', `Fix: ${f.fix}`));
         if (f.scopes.length > 0) {
-          li.appendChild(el('p', 'finding-scopes', `Scopes: ${f.scopes.join(', ')}`));
+          li.appendChild(el('p', 'finding-meta', `Scopes: ${f.scopes.join(', ')}`));
         }
         list.appendChild(li);
       }
-      card.appendChild(list);
+      row.appendChild(list);
     }
 
-    agentsContainer.appendChild(card);
+    agentsContainer.appendChild(row);
   }
 }
 
@@ -151,11 +150,11 @@ function renderRecommendations(report) {
   const { checklist, removed_scopes, suggested_policy } = report.recommendations;
 
   if (checklist.length === 0) {
-    checklistList.appendChild(el('li', 'checklist-item', 'No remediation actions required.'));
+    checklistList.appendChild(el('li', 'checklist-item', 'No actions required.'));
   } else {
     for (const item of checklist) {
       const li = el('li', 'checklist-item');
-      li.appendChild(makeBadge(item.severity));
+      li.appendChild(makeSeverityTag(item.severity));
       li.appendChild(
         document.createTextNode(` (${item.agents.join(', ')}) — ${item.action}`)
       );
@@ -183,7 +182,7 @@ function runAudit() {
   if (!raw) {
     resultsSection.hidden = true;
     lastReport = null;
-    setStatus('Please enter a policy JSON document or load an example before auditing.', true);
+    setStatus('Enter a policy JSON document or load an example before auditing.', true);
     return;
   }
 
@@ -195,7 +194,7 @@ function runAudit() {
     renderRecommendations(report);
     resultsSection.hidden = false;
     setStatus(
-      `Audit complete: overall risk ${report.summary.overall_score}/100 (${report.summary.rating.toUpperCase()}), ` +
+      `Audit complete: ${report.summary.overall_score}/100 (${report.summary.rating.toUpperCase()}), ` +
         `projected ${report.summary.projected_score}/100 (${report.summary.projected_rating.toUpperCase()}).`
     );
   } catch (err) {
@@ -217,7 +216,7 @@ async function loadExample(path, label) {
     }
     const text = await res.text();
     policyInput.value = text;
-    setStatus(`Loaded ${label} example. Running audit...`);
+    setStatus(`Loaded ${label} example.`);
     runAudit();
   } catch (err) {
     setStatus(`Could not load ${label} example (${err.message}).`, true);
@@ -236,7 +235,7 @@ function downloadMarkdown() {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
-  setStatus('Downloaded Markdown audit report.');
+  setStatus('Downloaded Markdown report.');
 }
 
 themeToggleBtn.addEventListener('click', () => {
