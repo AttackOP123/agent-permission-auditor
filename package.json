@@ -1,0 +1,25 @@
+{
+  "name": "agent-permission-auditor",
+  "version": "1.0.0",
+  "description": "Deterministic security auditor for AI agent permission combinations, delegation chains, and safety controls.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "agent-audit": "./bin/audit.js"
+  },
+  "scripts": {
+    "start": "node server/serve.js",
+    "test": "node --test",
+    "audit": "node bin/audit.js"
+  },
+  "keywords": [
+    "ai-safety",
+    "permissions",
+    "security",
+    "agents",
+    "static-analysis"
+  ]
+}
