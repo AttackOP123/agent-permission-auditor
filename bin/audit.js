@@ -3,16 +3,17 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { audit } from '../src/engine.js';
-import { toMarkdown, toText } from '../src/format.js';
+import { compareReports } from '../src/diff.js';
+import { toMarkdown, toSarif, toText } from '../src/format.js';
 import { SEVERITY_ORDER } from '../src/policy.js';
 import { MAX_INPUT_BYTES, ValidationError } from '../src/validate.js';
 
-const VALID_FORMATS = new Set(['text', 'markdown', 'json']);
+const VALID_FORMATS = new Set(['text', 'markdown', 'json', 'sarif']);
 const VALID_FAIL_ON = new Set(['critical', 'high', 'medium', 'low']);
 
 function printUsage() {
   process.stderr.write(
-    'Usage: audit <file.json> [--format text|markdown|json] [--fail-on critical|high|medium|low]\n'
+    'Usage: audit <file.json> [--format text|markdown|json|sarif] [--fail-on critical|high|medium|low] [--baseline <prev.json>]\n'
   );
 }
 
@@ -20,6 +21,7 @@ function parseArgs(argv) {
   let file = null;
   let format = 'text';
   let failOn = null;
+  let baseline = null;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -29,7 +31,7 @@ function parseArgs(argv) {
     if (arg === '--format' || arg.startsWith('--format=')) {
       const value = arg.includes('=') ? arg.split('=')[1] : argv[++i];
       if (!value || !VALID_FORMATS.has(value)) {
-        return { error: `Invalid --format "${value ?? ''}". Use text, markdown, or json.` };
+        return { error: `Invalid --format "${value ?? ''}". Use text, markdown, json, or sarif.` };
       }
       format = value;
       continue;
@@ -40,6 +42,14 @@ function parseArgs(argv) {
         return { error: `Invalid --fail-on "${value ?? ''}". Use critical, high, medium, or low.` };
       }
       failOn = value;
+      continue;
+    }
+    if (arg === '--baseline' || arg.startsWith('--baseline=')) {
+      const value = arg.includes('=') ? arg.split('=')[1] : argv[++i];
+      if (!value) {
+        return { error: 'Missing file path after --baseline.' };
+      }
+      baseline = value;
       continue;
     }
     if (arg.startsWith('-')) {
@@ -55,7 +65,7 @@ function parseArgs(argv) {
     return { error: 'Missing required <file.json> argument.' };
   }
 
-  return { file, format, failOn, help: false };
+  return { file, format, failOn, baseline, help: false };
 }
 
 function exceedsThreshold(report, failOn) {
@@ -69,6 +79,41 @@ function exceedsThreshold(report, failOn) {
     }
   }
   return false;
+}
+
+async function readAndAuditFile(fileArg) {
+  const resolvedPath = path.resolve(process.cwd(), fileArg);
+
+  let fileStats;
+  try {
+    fileStats = await stat(resolvedPath);
+  } catch (err) {
+    return { error: `cannot read "${fileArg}" (${err.code || err.message}).` };
+  }
+
+  if (!fileStats.isFile()) {
+    return { error: `"${fileArg}" is not a regular file.` };
+  }
+
+  if (fileStats.size > MAX_INPUT_BYTES) {
+    return { error: `"${fileArg}" exceeds the ${MAX_INPUT_BYTES} byte limit.` };
+  }
+
+  let raw;
+  try {
+    raw = await readFile(resolvedPath, 'utf8');
+  } catch (err) {
+    return { error: `failed reading "${fileArg}" (${err.message}).` };
+  }
+
+  try {
+    return { report: audit(raw) };
+  } catch (err) {
+    return {
+      error: err instanceof ValidationError ? err.message : err.message,
+      isValidation: err instanceof ValidationError,
+    };
+  }
 }
 
 async function main() {
@@ -85,54 +130,32 @@ async function main() {
     return;
   }
 
-  const resolvedPath = path.resolve(process.cwd(), parsed.file);
-
-  let fileStats;
-  try {
-    fileStats = await stat(resolvedPath);
-  } catch (err) {
-    process.stderr.write(`Error: cannot read "${parsed.file}" (${err.code || err.message}).\n`);
-    process.exitCode = 2;
-    return;
-  }
-
-  if (!fileStats.isFile()) {
-    process.stderr.write(`Error: "${parsed.file}" is not a regular file.\n`);
-    process.exitCode = 2;
-    return;
-  }
-
-  if (fileStats.size > MAX_INPUT_BYTES) {
+  const targetRes = await readAndAuditFile(parsed.file);
+  if (targetRes.error) {
     process.stderr.write(
-      `Error: "${parsed.file}" exceeds the ${MAX_INPUT_BYTES} byte limit.\n`
+      targetRes.isValidation ? `${targetRes.error}\n` : `Error: ${targetRes.error}\n`
     );
     process.exitCode = 2;
     return;
   }
 
-  let raw;
-  try {
-    raw = await readFile(resolvedPath, 'utf8');
-  } catch (err) {
-    process.stderr.write(`Error: failed reading "${parsed.file}" (${err.message}).\n`);
-    process.exitCode = 2;
-    return;
-  }
+  const report = targetRes.report;
 
-  let report;
-  try {
-    report = audit(raw);
-  } catch (err) {
-    if (err instanceof ValidationError) {
-      process.stderr.write(`${err.message}\n`);
-    } else {
-      process.stderr.write(`Error: ${err.message}\n`);
+  if (parsed.baseline) {
+    const baseRes = await readAndAuditFile(parsed.baseline);
+    if (baseRes.error) {
+      process.stderr.write(
+        baseRes.isValidation ? `${baseRes.error}\n` : `Error: ${baseRes.error}\n`
+      );
+      process.exitCode = 2;
+      return;
     }
-    process.exitCode = 2;
-    return;
+    report.baseline_comparison = compareReports(baseRes.report, report);
   }
 
-  if (parsed.format === 'json') {
+  if (parsed.format === 'sarif') {
+    process.stdout.write(`${JSON.stringify(toSarif(report, parsed.file), null, 2)}\n`);
+  } else if (parsed.format === 'json') {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else if (parsed.format === 'markdown') {
     process.stdout.write(`${toMarkdown(report)}\n`);

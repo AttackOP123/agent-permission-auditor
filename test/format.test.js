@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { audit } from '../src/engine.js';
-import { toMarkdown, toText } from '../src/format.js';
+import { toMarkdown, toSarif, toText } from '../src/format.js';
 
 describe('report formatters', () => {
   it('renders plain text and markdown reports with scores, findings, checklist, and policy', () => {
@@ -48,5 +48,16 @@ describe('report formatters', () => {
     const md = toMarkdown(report);
     assert.match(md, /_No findings\._/);
     assert.match(md, /No remediation actions required\./);
+  });
+
+  it('renders SARIF v2.1.0 output with rules, levels, and locations', () => {
+    const report = audit({
+      agents: [{ name: 'risky', scopes: ['email.read', 'email.send'] }],
+    });
+    const sarif = toSarif(report, 'examples/risky.json');
+    assert.equal(sarif.version, '2.1.0');
+    assert.equal(sarif.runs.length, 1);
+    assert.ok(sarif.runs[0].tool.driver.rules.length > 0);
+    assert.ok(sarif.runs[0].results.some((r) => r.ruleId === 'LETHAL_TRIFECTA' && r.level === 'error'));
   });
 });

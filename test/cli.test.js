@@ -52,6 +52,17 @@ describe('example policies and CLI', () => {
     const md = await runCli([RISKY_PATH, '--format', 'markdown']);
     assert.equal(md.code, 0);
     assert.match(md.stdout, /^# Agent Permission Audit Report/);
+
+    const sarif = await runCli([RISKY_PATH, '--format', 'sarif']);
+    assert.equal(sarif.code, 0);
+    const sarifJson = JSON.parse(sarif.stdout);
+    assert.equal(sarifJson.version, '2.1.0');
+    assert.ok(sarifJson.runs[0].results.length > 0);
+
+    const compared = await runCli([SAFER_PATH, '--baseline', RISKY_PATH]);
+    assert.equal(compared.code, 0);
+    assert.match(compared.stdout, /Baseline Comparison/);
+    assert.match(compared.stdout, /\[-89\]/);
   });
 
   it('exits 2 on bad usage, missing file, invalid policy, and oversized file', async () => {

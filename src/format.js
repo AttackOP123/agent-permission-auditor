@@ -64,7 +64,108 @@ export function toText(report) {
     }
   }
 
+  if (report.baseline_comparison) {
+    lines.push('');
+    lines.push(...formatBaselineLines(report.baseline_comparison));
+  }
+
   return lines.join('\n');
+}
+
+function formatBaselineLines(cmp) {
+  const deltaSign = cmp.score_delta > 0 ? '+' : '';
+  const lines = [
+    'Baseline Comparison',
+    '-------------------',
+    `Score Delta: ${cmp.score_before} (${cmp.rating_before.toUpperCase()}) -> ${cmp.score_after} (${cmp.rating_after.toUpperCase()}) [${deltaSign}${cmp.score_delta}]`,
+    `Resolved findings: ${cmp.resolved.length} | New findings: ${cmp.added.length} | Unchanged: ${cmp.unchanged.length}`,
+  ];
+  for (const f of cmp.resolved) {
+    lines.push(`  - [RESOLVED] ${f.agent} (${f.id})`);
+  }
+  for (const f of cmp.added) {
+    lines.push(`  + [NEW ${f.severity.toUpperCase()}] ${f.agent} (${f.id}): ${f.title}`);
+  }
+  return lines;
+}
+
+const SARIF_LEVEL = Object.freeze({
+  critical: 'error',
+  high: 'error',
+  medium: 'warning',
+  low: 'note',
+});
+
+/**
+ * Formats an audit report as SARIF v2.1.0 JSON for CI/GitHub Code Scanning.
+ * @param {object} report
+ * @param {string} [targetUri]
+ * @returns {object}
+ */
+export function toSarif(report, targetUri = 'policy.json') {
+  const rulesMap = new Map();
+  const results = [];
+
+  for (const agent of report.agents) {
+    for (const finding of agent.findings) {
+      const level = SARIF_LEVEL[finding.severity] || 'warning';
+      if (!rulesMap.has(finding.id)) {
+        rulesMap.set(finding.id, {
+          id: finding.id,
+          name: finding.id,
+          shortDescription: { text: finding.title },
+          fullDescription: { text: finding.fix },
+          defaultConfiguration: { level },
+          properties: {
+            tags: ['security', 'ai-agents', finding.severity],
+          },
+        });
+      }
+
+      results.push({
+        ruleId: finding.id,
+        level,
+        message: {
+          text: `[${finding.agent}] ${finding.detail} Fix: ${finding.fix}`,
+        },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: targetUri },
+            },
+            logicalLocations: [
+              {
+                name: finding.agent,
+                kind: 'agent',
+              },
+            ],
+          },
+        ],
+        properties: {
+          severity: finding.severity,
+          agent: finding.agent,
+          scopes: finding.scopes,
+        },
+      });
+    }
+  }
+
+  return {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'Agent Permission Auditor',
+            version: '1.0.0',
+            rules: Array.from(rulesMap.values()),
+          },
+        },
+        results,
+      },
+    ],
+  };
 }
 
 /**
