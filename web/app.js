@@ -1,13 +1,20 @@
 import { audit } from '/src/engine.js';
+import { compareReports } from '/src/diff.js';
 import { toMarkdown, toSarif } from '/src/format.js';
-import { CAPABILITIES } from '/src/scopes.js';
+import { RULE_METADATA } from '/src/rules.js';
+import { CAPABILITIES, KNOWN_SCOPES, SCOPE_CATALOG, isHighImpactScope } from '/src/scopes.js';
 import { MAX_INPUT_BYTES, ValidationError } from '/src/validate.js';
 
 const policyInput = document.getElementById('policy-input');
 const fileInput = document.getElementById('file-input');
+const baselineFileInput = document.getElementById('baseline-file-input');
 const statusRegion = document.getElementById('status-region');
 const resultsSection = document.getElementById('results-section');
 const summaryCards = document.getElementById('summary-cards');
+const baselinePanel = document.getElementById('baseline-panel');
+const baselineDeltaBadge = document.getElementById('baseline-delta-badge');
+const baselineSummaryText = document.getElementById('baseline-summary-text');
+const baselineChangesList = document.getElementById('baseline-changes-list');
 const agentsContainer = document.getElementById('agents-container');
 const matrixTable = document.getElementById('matrix-table');
 const delegationContainer = document.getElementById('delegation-container');
@@ -17,12 +24,20 @@ const checklistList = document.getElementById('checklist-list');
 const removedScopesBlock = document.getElementById('removed-scopes-block');
 const removedScopesList = document.getElementById('removed-scopes-list');
 const suggestedPolicyCode = document.getElementById('suggested-policy-code');
+const rulesRefTable = document.getElementById('rules-ref-table');
+const scopesRefTable = document.getElementById('scopes-ref-table');
+const builderForm = document.getElementById('agent-builder-form');
+const builderScopesGrid = document.getElementById('builder-scopes-grid');
+const builderDetails = document.getElementById('agent-builder-details');
 
 const loadRiskyBtn = document.getElementById('load-risky');
 const loadSaferBtn = document.getElementById('load-safer');
 const importBtn = document.getElementById('import-btn');
 const formatBtn = document.getElementById('format-btn');
 const auditBtn = document.getElementById('audit-btn');
+const setBaselineBtn = document.getElementById('set-baseline');
+const importBaselineBtn = document.getElementById('import-baseline');
+const clearBaselineBtn = document.getElementById('clear-baseline');
 const downloadMdBtn = document.getElementById('download-md');
 const downloadJsonBtn = document.getElementById('download-json');
 const downloadSarifBtn = document.getElementById('download-sarif');
@@ -36,6 +51,7 @@ const tabPanels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
 const filterButtons = Array.from(document.querySelectorAll('.btn-filter'));
 
 let lastReport = null;
+let baselineReport = null;
 let activeSeverityFilter = 'all';
 let activeSearchQuery = '';
 
@@ -73,6 +89,15 @@ function makeSeverityTag(severity) {
   return el('span', `sev-tag sev-${severity}`, severity.toUpperCase());
 }
 
+function makeRiskMeter(score, rating, extraClass = '') {
+  const meter = document.createElement('progress');
+  meter.max = 100;
+  meter.value = score;
+  meter.className = `risk-meter risk-meter-${rating} ${extraClass}`.trim();
+  meter.setAttribute('aria-label', `Risk score ${score} out of 100`);
+  return meter;
+}
+
 function activateTab(targetTab) {
   for (const tab of tabButtons) {
     const selected = tab === targetTab;
@@ -84,6 +109,67 @@ function activateTab(targetTab) {
   }
 }
 
+function initBuilderScopes() {
+  clearNode(builderScopesGrid);
+  for (const scope of KNOWN_SCOPES) {
+    const label = el('label', 'check-row');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = scope;
+    cb.name = 'builder-scope';
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(scope));
+    builderScopesGrid.appendChild(label);
+  }
+}
+
+function initReferenceTables() {
+  clearNode(rulesRefTable);
+  const rHead = document.createElement('thead');
+  const rRow = document.createElement('tr');
+  for (const col of ['Rule ID', 'Name', 'Severity', 'Trigger Condition']) {
+    const th = el('th', '', col);
+    th.scope = 'col';
+    rRow.appendChild(th);
+  }
+  rHead.appendChild(rRow);
+  rulesRefTable.appendChild(rHead);
+
+  const rBody = document.createElement('tbody');
+  for (const rule of RULE_METADATA) {
+    const tr = document.createElement('tr');
+    tr.appendChild(el('td', 'finding-code', rule.id));
+    tr.appendChild(el('td', '', rule.title));
+    tr.appendChild(el('td', '', rule.severity));
+    tr.appendChild(el('td', '', rule.condition));
+    rBody.appendChild(tr);
+  }
+  rulesRefTable.appendChild(rBody);
+
+  clearNode(scopesRefTable);
+  const sHead = document.createElement('thead');
+  const sRow = document.createElement('tr');
+  for (const col of ['Scope', 'Capabilities', 'Sensitive', 'High-Impact']) {
+    const th = el('th', '', col);
+    th.scope = 'col';
+    sRow.appendChild(th);
+  }
+  sHead.appendChild(sRow);
+  scopesRefTable.appendChild(sHead);
+
+  const sBody = document.createElement('tbody');
+  for (const scope of KNOWN_SCOPES) {
+    const meta = SCOPE_CATALOG[scope];
+    const tr = document.createElement('tr');
+    tr.appendChild(el('td', 'finding-code', scope));
+    tr.appendChild(el('td', '', meta.capabilities.join(', ')));
+    tr.appendChild(el('td', '', meta.sensitive ? 'Yes' : 'No'));
+    tr.appendChild(el('td', '', isHighImpactScope(scope) ? 'Yes' : 'No'));
+    sBody.appendChild(tr);
+  }
+  scopesRefTable.appendChild(sBody);
+}
+
 function renderSummary(report) {
   clearNode(summaryCards);
   const { summary, owner } = report;
@@ -93,12 +179,14 @@ function renderSummary(report) {
       label: 'Current risk',
       value: `${summary.overall_score} / 100 `,
       badge: summary.rating,
+      meter: { score: summary.overall_score, rating: summary.rating },
       sub: `Owner: ${owner}`,
     },
     {
       label: 'After suggested fixes',
       value: `${summary.projected_score} / 100 `,
       badge: summary.projected_rating,
+      meter: { score: summary.projected_score, rating: summary.projected_rating },
       sub: `${summary.overall_score - summary.projected_score} pt reduction`,
     },
     {
@@ -120,10 +208,65 @@ function renderSummary(report) {
     if (item.badge) {
       dd.appendChild(makeSeverityTag(item.badge));
     }
+    if (item.meter) {
+      dd.appendChild(makeRiskMeter(item.meter.score, item.meter.rating));
+    }
     dd.appendChild(el('span', 'summary-sub', item.sub));
     group.appendChild(dd);
     summaryCards.appendChild(group);
   }
+}
+
+function renderBaselineComparison(report) {
+  if (!baselineReport) {
+    baselinePanel.hidden = true;
+    clearBaselineBtn.hidden = true;
+    return;
+  }
+
+  clearBaselineBtn.hidden = false;
+  baselinePanel.hidden = false;
+
+  const cmp = compareReports(baselineReport, report);
+  const sign = cmp.score_delta > 0 ? '+' : '';
+  baselineDeltaBadge.textContent = `${sign}${cmp.score_delta} pts`;
+  baselineDeltaBadge.className =
+    'sev-tag ' + (cmp.score_delta < 0 ? 'sev-minimal' : cmp.score_delta > 0 ? 'sev-critical' : 'sev-low');
+
+  baselineSummaryText.textContent =
+    `Score changed from ${cmp.score_before}/100 (${cmp.rating_before.toUpperCase()}) to ` +
+    `${cmp.score_after}/100 (${cmp.rating_after.toUpperCase()}). ` +
+    `${cmp.resolved.length} resolved, ${cmp.added.length} newly introduced, ${cmp.unchanged.length} unchanged.`;
+
+  clearNode(baselineChangesList);
+  for (const f of cmp.resolved) {
+    baselineChangesList.appendChild(
+      el('li', 'cell-gated', `Resolved: ${f.agent} (${f.id}) — ${f.title}`)
+    );
+  }
+  for (const f of cmp.added) {
+    baselineChangesList.appendChild(
+      el('li', 'cell-ungated', `Added [${f.severity.toUpperCase()}]: ${f.agent} (${f.id}) — ${f.title}`)
+    );
+  }
+}
+
+function formatControlsLine(controls) {
+  if (!controls) return '';
+  const approval =
+    controls.requires_approval === true
+      ? 'all scopes'
+      : Array.isArray(controls.requires_approval) && controls.requires_approval.length > 0
+        ? controls.requires_approval.join(', ')
+        : 'none';
+  const spend = controls.spend_limit_per_day === null ? 'uncapped' : `${controls.spend_limit_per_day}/day`;
+  const expiry = controls.scope_expiry_days === null ? 'never' : `${controls.scope_expiry_days}d`;
+  const retention = controls.data_retention_days === null ? 'unspecified' : `${controls.data_retention_days}d`;
+  return (
+    `Controls — Approval: ${approval} · Spend limit: ${spend} · ` +
+    `Expiry: ${expiry} · Audit log: ${controls.audit_log ? 'on' : 'off'} · ` +
+    `Retention: ${retention} · 3rd-party sharing: ${controls.third_party_sharing ? 'yes' : 'no'}`
+  );
 }
 
 function matchesFindingFilter(agentName, finding) {
@@ -147,7 +290,11 @@ function renderAgents(report) {
   for (const agent of report.agents) {
     const filteredFindings = agent.findings.filter((f) => matchesFindingFilter(agent.name, f));
     const isFiltered = activeSeverityFilter !== 'all' || activeSearchQuery.length > 0;
-    if (isFiltered && filteredFindings.length === 0 && !agent.name.toLowerCase().includes(activeSearchQuery)) {
+    if (
+      isFiltered &&
+      filteredFindings.length === 0 &&
+      !agent.name.toLowerCase().includes(activeSearchQuery)
+    ) {
       continue;
     }
 
@@ -155,9 +302,16 @@ function renderAgents(report) {
     const row = el('article', 'agent-row');
 
     const head = el('div', 'agent-head');
-    head.appendChild(el('h3', 'agent-name', `${agent.name} — ${agent.score}/100`));
+    const headLeft = el('div', 'agent-head-left');
+    headLeft.appendChild(el('h3', 'agent-name', `${agent.name} — ${agent.score}/100`));
+    headLeft.appendChild(makeRiskMeter(agent.score, agent.rating, 'agent-meter'));
+    head.appendChild(headLeft);
     head.appendChild(makeSeverityTag(agent.rating));
     row.appendChild(head);
+
+    if (agent.controls) {
+      row.appendChild(el('p', 'agent-controls', formatControlsLine(agent.controls)));
+    }
 
     const capSummary =
       agent.effective_capabilities.length === 0
@@ -365,7 +519,7 @@ function runAudit() {
   if (!raw) {
     resultsSection.hidden = true;
     lastReport = null;
-    setStatus('Enter a policy JSON document or load an example before auditing.', true);
+    setStatus('Enter a policy JSON configuration or load an example before auditing.', true);
     return;
   }
 
@@ -373,6 +527,7 @@ function runAudit() {
     const report = audit(raw);
     lastReport = report;
     renderSummary(report);
+    renderBaselineComparison(report);
     renderAgents(report);
     renderMatrixAndDelegation(report);
     renderDiffAndChecklist(report);
@@ -446,6 +601,40 @@ fileInput.addEventListener('change', async () => {
   }
 });
 
+setBaselineBtn.addEventListener('click', () => {
+  if (!lastReport) return;
+  baselineReport = lastReport;
+  renderBaselineComparison(lastReport);
+  setStatus('Saved current audit result as baseline for comparison.');
+});
+
+importBaselineBtn.addEventListener('click', () => baselineFileInput.click());
+baselineFileInput.addEventListener('change', async () => {
+  const file = baselineFileInput.files && baselineFileInput.files[0];
+  baselineFileInput.value = '';
+  if (!file) return;
+  if (file.size > MAX_INPUT_BYTES) {
+    setStatus(`Baseline file exceeds the ${MAX_INPUT_BYTES} byte limit.`, true);
+    return;
+  }
+  try {
+    const baseText = await file.text();
+    baselineReport = audit(baseText);
+    if (lastReport) {
+      renderBaselineComparison(lastReport);
+    }
+    setStatus(`Loaded "${file.name}" as baseline.`);
+  } catch (err) {
+    setStatus(`Invalid baseline policy (${err.message}).`, true);
+  }
+});
+
+clearBaselineBtn.addEventListener('click', () => {
+  baselineReport = null;
+  if (lastReport) renderBaselineComparison(lastReport);
+  setStatus('Cleared baseline comparison.');
+});
+
 formatBtn.addEventListener('click', () => {
   try {
     const parsed = JSON.parse(policyInput.value);
@@ -456,10 +645,81 @@ formatBtn.addEventListener('click', () => {
   }
 });
 
+builderForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = document.getElementById('builder-name').value.trim();
+  if (!name) {
+    setStatus('Agent name is required.', true);
+    return;
+  }
+
+  let policyObj = { owner: 'Workspace', agents: [] };
+  const rawCurrent = policyInput.value.trim();
+  if (rawCurrent) {
+    try {
+      const parsed = JSON.parse(rawCurrent);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        policyObj = {
+          owner: typeof parsed.owner === 'string' ? parsed.owner : 'Workspace',
+          agents: Array.isArray(parsed.agents) ? [...parsed.agents] : [],
+        };
+      }
+    } catch {
+      setStatus('Fix invalid JSON in the editor before applying builder changes.', true);
+      return;
+    }
+  }
+
+  const selectedScopes = Array.from(
+    builderScopesGrid.querySelectorAll('input[type="checkbox"]:checked')
+  ).map((cb) => cb.value);
+
+  const approvalMode = document.getElementById('builder-approval').value;
+  let requiresApproval = false;
+  if (approvalMode === 'all') {
+    requiresApproval = true;
+  } else if (approvalMode === 'high-impact') {
+    const hi = selectedScopes.filter(isHighImpactScope);
+    requiresApproval = hi.length > 0 ? hi : false;
+  }
+
+  const spendRaw = document.getElementById('builder-spend').value.trim();
+  const expiryRaw = document.getElementById('builder-expiry').value.trim();
+  const retentionRaw = document.getElementById('builder-retention').value.trim();
+  const delegatesRaw = document.getElementById('builder-delegates').value.trim();
+
+  const agentEntry = {
+    name,
+    scopes: selectedScopes,
+    requires_approval: requiresApproval,
+    spend_limit_per_day: spendRaw === '' ? null : Number(spendRaw),
+    scope_expiry_days: expiryRaw === '' ? null : Number.parseInt(expiryRaw, 10),
+    audit_log: document.getElementById('builder-audit-log').checked,
+    third_party_sharing: document.getElementById('builder-sharing').checked,
+    data_retention_days: retentionRaw === '' ? null : Number.parseInt(retentionRaw, 10),
+    delegates_to: delegatesRaw
+      ? delegatesRaw.split(',').map((s) => s.trim()).filter(Boolean)
+      : [],
+  };
+
+  const existingIndex = policyObj.agents.findIndex(
+    (a) => a && typeof a.name === 'string' && a.name.toLowerCase() === name.toLowerCase()
+  );
+  if (existingIndex >= 0) {
+    policyObj.agents[existingIndex] = agentEntry;
+  } else {
+    policyObj.agents.push(agentEntry);
+  }
+
+  policyInput.value = JSON.stringify(policyObj, null, 2);
+  builderDetails.open = false;
+  runAudit();
+});
+
 downloadMdBtn.addEventListener('click', () => {
   if (!lastReport) return;
   triggerDownload(toMarkdown(lastReport), 'agent-permission-audit.md', 'text/markdown;charset=utf-8');
-  setStatus('Downloaded Markdown report.');
+  setStatus('Exported Markdown report.');
 });
 
 downloadJsonBtn.addEventListener('click', () => {
@@ -469,7 +729,7 @@ downloadJsonBtn.addEventListener('click', () => {
     'agent-permission-audit.json',
     'application/json;charset=utf-8'
   );
-  setStatus('Downloaded JSON audit report.');
+  setStatus('Exported JSON audit report.');
 });
 
 downloadSarifBtn.addEventListener('click', () => {
@@ -479,7 +739,7 @@ downloadSarifBtn.addEventListener('click', () => {
     'agent-permission-audit.sarif',
     'application/sarif+json;charset=utf-8'
   );
-  setStatus('Downloaded SARIF v2.1.0 report.');
+  setStatus('Exported SARIF report.');
 });
 
 copySuggestedBtn.addEventListener('click', async () => {
@@ -489,7 +749,7 @@ copySuggestedBtn.addEventListener('click', async () => {
     await navigator.clipboard.writeText(text);
     setStatus('Copied suggested policy JSON to clipboard.');
   } catch {
-    setStatus('Clipboard access denied; select and copy from the Suggested Policy box.', true);
+    setStatus('Clipboard unavailable; copy directly from the Suggested Policy panel.', true);
   }
 });
 
@@ -533,4 +793,6 @@ for (const tab of tabButtons) {
 }
 
 initTheme();
+initBuilderScopes();
+initReferenceTables();
 loadExample('/examples/risky.json', 'risky');

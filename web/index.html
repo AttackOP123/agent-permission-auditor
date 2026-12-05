@@ -13,7 +13,7 @@
     <div class="wrap topbar-row">
       <div>
         <h1>Agent Permission Auditor</h1>
-        <p class="lede">Deterministic permission, delegation, and risk audit for AI agent policies.</p>
+        <p class="lede">Evaluate AI agent permissions, delegation paths, and safety guardrails.</p>
       </div>
       <button type="button" id="theme-toggle" class="btn btn-quiet" aria-pressed="false">
         Dark mode
@@ -24,7 +24,7 @@
   <main id="main-content" class="wrap main-content">
     <section class="section-block" aria-labelledby="policy-section-heading">
       <div class="section-head">
-        <h2 id="policy-section-heading">Policy Input</h2>
+        <h2 id="policy-section-heading">Policy Configuration</h2>
         <div class="actions" role="group" aria-label="Policy input actions">
           <button type="button" id="load-risky" class="btn btn-quiet">Risky example</button>
           <button type="button" id="load-safer" class="btn btn-quiet">Safer example</button>
@@ -36,7 +36,7 @@
       </div>
 
       <label for="policy-input" class="input-label">
-        Paste, import, or edit your agent policy JSON (evaluated locally in this tab; max 256 KB, 50 agents):
+        Policy configuration (JSON)
       </label>
       <textarea
         id="policy-input"
@@ -46,8 +46,64 @@
         aria-describedby="status-region"
       ></textarea>
 
+      <details class="builder-details" id="agent-builder-details">
+        <summary class="builder-summary">Add or update an agent visually</summary>
+        <form id="agent-builder-form" class="builder-form">
+          <div class="builder-grid">
+            <div class="form-field">
+              <label for="builder-name">Agent name</label>
+              <input type="text" id="builder-name" class="text-input" placeholder="e.g. inbox-assistant" maxlength="80" required>
+            </div>
+            <div class="form-field">
+              <label for="builder-approval">Human approval</label>
+              <select id="builder-approval" class="text-input">
+                <option value="none">None (ungated)</option>
+                <option value="high-impact">High-impact scopes</option>
+                <option value="all">All scopes</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="builder-spend">Daily spend limit (optional)</label>
+              <input type="number" id="builder-spend" class="text-input" min="0" step="1" placeholder="e.g. 50">
+            </div>
+            <div class="form-field">
+              <label for="builder-expiry">Scope expiry days (optional)</label>
+              <input type="number" id="builder-expiry" class="text-input" min="1" step="1" placeholder="e.g. 30">
+            </div>
+            <div class="form-field">
+              <label for="builder-retention">Retention days (optional)</label>
+              <input type="number" id="builder-retention" class="text-input" min="0" step="1" placeholder="e.g. 30">
+            </div>
+            <div class="form-field">
+              <label for="builder-delegates">Delegates to (comma-separated)</label>
+              <input type="text" id="builder-delegates" class="text-input" placeholder="e.g. finance-agent">
+            </div>
+          </div>
+
+          <div class="builder-toggles">
+            <label class="check-row">
+              <input type="checkbox" id="builder-audit-log">
+              <span>Enable audit logging</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="builder-sharing">
+              <span>Allow third-party sharing</span>
+            </label>
+          </div>
+
+          <fieldset class="scope-fieldset">
+            <legend>Permission scopes</legend>
+            <div id="builder-scopes-grid" class="scope-grid"></div>
+          </fieldset>
+
+          <div class="builder-actions">
+            <button type="submit" class="btn btn-primary">Apply agent to policy</button>
+          </div>
+        </form>
+      </details>
+
       <p id="status-region" class="status-line" role="status" aria-live="polite">
-        Load an example, import a JSON file, or paste a policy, then choose Run audit.
+        Ready. Select an example or paste a policy configuration to run an audit.
       </p>
     </section>
 
@@ -55,14 +111,27 @@
       <div class="section-block">
         <div class="section-head">
           <h2 id="results-heading">Audit Summary</h2>
-          <div class="actions" role="group" aria-label="Export report actions">
-            <button type="button" id="download-md" class="btn btn-quiet">Markdown</button>
-            <button type="button" id="download-json" class="btn btn-quiet">JSON Report</button>
-            <button type="button" id="download-sarif" class="btn btn-quiet">SARIF</button>
+          <div class="actions" role="group" aria-label="Baseline and export actions">
+            <button type="button" id="set-baseline" class="btn btn-quiet">Set as baseline</button>
+            <button type="button" id="import-baseline" class="btn btn-quiet">Compare baseline .json</button>
+            <input type="file" id="baseline-file-input" class="sr-only" accept=".json,application/json">
+            <button type="button" id="clear-baseline" class="btn btn-quiet" hidden>Clear baseline</button>
+            <button type="button" id="download-md" class="btn btn-quiet">Export Markdown</button>
+            <button type="button" id="download-json" class="btn btn-quiet">Export JSON</button>
+            <button type="button" id="download-sarif" class="btn btn-quiet">Export SARIF</button>
           </div>
         </div>
 
         <dl id="summary-cards" class="summary-strip"></dl>
+
+        <div id="baseline-panel" class="baseline-box" hidden>
+          <div class="section-head">
+            <h3 class="panel-subheading">Baseline Comparison</h3>
+            <span id="baseline-delta-badge" class="sev-tag"></span>
+          </div>
+          <p id="baseline-summary-text" class="panel-note"></p>
+          <ul id="baseline-changes-list" class="plain-list"></ul>
+        </div>
       </div>
 
       <div class="tabs-shell">
@@ -78,6 +147,9 @@
           </button>
           <button type="button" role="tab" id="tab-suggested" aria-selected="false" aria-controls="panel-suggested" tabindex="-1" class="tab-btn">
             Suggested Policy
+          </button>
+          <button type="button" role="tab" id="tab-reference" aria-selected="false" aria-controls="panel-reference" tabindex="-1" class="tab-btn">
+            Rules &amp; Scopes
           </button>
         </div>
 
@@ -105,7 +177,7 @@
 
         <div id="panel-matrix" role="tabpanel" aria-labelledby="tab-matrix" class="tab-panel" hidden>
           <h3 class="panel-subheading">Effective Capability Matrix</h3>
-          <p class="panel-note">Shows direct and delegated reachability across all 8 capabilities and whether human approval gates each path.</p>
+          <p class="panel-note">Direct and delegated capabilities across each agent, indicating whether human approval is required.</p>
           <div class="table-wrap" tabindex="0" aria-label="Effective capability matrix table">
             <table id="matrix-table" class="data-table"></table>
           </div>
@@ -132,13 +204,25 @@
 
         <div id="panel-suggested" role="tabpanel" aria-labelledby="tab-suggested" class="tab-panel" hidden>
           <div class="section-head">
-            <h3 class="panel-subheading">Suggested Tighter Policy JSON</h3>
+            <h3 class="panel-subheading">Suggested Tighter Policy</h3>
             <div class="actions">
               <button type="button" id="copy-suggested" class="btn btn-quiet">Copy JSON</button>
-              <button type="button" id="use-suggested" class="btn btn-primary">Load &amp; re-audit suggestion</button>
+              <button type="button" id="use-suggested" class="btn btn-primary">Apply &amp; re-audit</button>
             </div>
           </div>
           <pre id="suggested-policy-code" class="code-view"></pre>
+        </div>
+
+        <div id="panel-reference" role="tabpanel" aria-labelledby="tab-reference" class="tab-panel" hidden>
+          <h3 class="panel-subheading">Security Rules</h3>
+          <div class="table-wrap" tabindex="0" aria-label="Security rules reference table">
+            <table id="rules-ref-table" class="data-table"></table>
+          </div>
+
+          <h3 class="panel-subheading spaced-top">Supported Scope Catalog</h3>
+          <div class="table-wrap" tabindex="0" aria-label="Supported scopes reference table">
+            <table id="scopes-ref-table" class="data-table"></table>
+          </div>
         </div>
       </div>
     </section>
@@ -146,7 +230,7 @@
 
   <footer class="footer">
     <div class="wrap">
-      <p>Zero runtime dependencies. Deterministic engine shared with the CLI (`bin/audit.js`).</p>
+      <p>Agent Permission Auditor · Client-side policy evaluation</p>
     </div>
   </footer>
 
