@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { createServer, resolvePublicPath, SECURITY_HEADERS } from '../server/serve.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,6 +70,31 @@ describe('static server security and routing', () => {
 
       const blockedRes = await fetch(`${baseUrl}/package.json`);
       assert.equal(blockedRes.status, 403);
+    });
+  });
+
+  it('serves all browser UI assets and shared modules cleanly without innerHTML', async () => {
+    const appSource = readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
+    assert.equal(/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b/.test(appSource), false);
+
+    await withServer(async (baseUrl) => {
+      for (const route of [
+        '/',
+        '/styles.css',
+        '/app.js',
+        '/src/engine.js',
+        '/src/format.js',
+        '/src/validate.js',
+        '/src/capabilities.js',
+        '/src/rules.js',
+        '/src/policy.js',
+        '/src/scopes.js',
+        '/examples/risky.json',
+        '/examples/safer.json',
+      ]) {
+        const res = await fetch(`${baseUrl}${route}`);
+        assert.equal(res.status, 200, `Expected ${route} to return 200`);
+      }
     });
   });
 });
