@@ -141,6 +141,22 @@ export function createServer(rootDir = DEFAULT_ROOT_DIR) {
       return;
     }
 
+    if ((req.url || '').split('?')[0] === '/healthz') {
+      const healthBody = Buffer.from('{"status":"ok"}\n', 'utf8');
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': String(healthBody.length),
+        'Cache-Control': 'no-store',
+      });
+      if (method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(healthBody);
+      }
+      return;
+    }
+
     const resolved = resolvePublicPath(req.url || '/', rootDir);
     if (!resolved.ok) {
       sendText(res, resolved.status, resolved.reason);

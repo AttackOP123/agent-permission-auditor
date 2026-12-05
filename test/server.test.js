@@ -70,6 +70,12 @@ describe('static server security and routing', () => {
 
       const blockedRes = await fetch(`${baseUrl}/package.json`);
       assert.equal(blockedRes.status, 403);
+
+      const healthRes = await fetch(`${baseUrl}/healthz`);
+      assert.equal(healthRes.status, 200);
+      assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
+      const healthJson = await healthRes.json();
+      assert.equal(healthJson.status, 'ok');
     });
   });
 
