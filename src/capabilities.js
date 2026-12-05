@@ -135,12 +135,20 @@ function findCycleFrom(startName, agentByName) {
 }
 
 function serializeCapMap(capMap) {
-  return Array.from(capMap.values()).map((entry) => ({
-    capability: entry.capability,
-    ungated: entry.ungated,
-    scopes: Array.from(entry.scopes),
-    ungatedScopes: Array.from(entry.ungatedScopes),
-  }));
+  return Array.from(capMap.values());
+}
+
+function finalizeCapMap(capMap) {
+  const finalized = new Map();
+  for (const [cap, entry] of capMap.entries()) {
+    finalized.set(cap, {
+      capability: entry.capability,
+      ungated: entry.ungated,
+      scopes: Array.from(entry.scopes),
+      ungatedScopes: Array.from(entry.ungatedScopes),
+    });
+  }
+  return finalized;
 }
 
 /**
@@ -231,16 +239,22 @@ export function analyzeCapabilities(policy) {
 
     const cycle = findCycleFrom(agent.name, agentByName);
 
-    const effectiveList = Array.from(effectiveMap.values()).map((entry) => ({
-      capability: entry.capability,
-      ungated: entry.ungated,
-      own: entry.own,
-      delegated: entry.delegated,
-      firstHops: Array.from(entry.firstHops),
-      sources: Array.from(entry.sources),
-      scopes: Array.from(entry.scopes),
-      ungatedScopes: Array.from(entry.ungatedScopes),
-    }));
+    const finalizedOwnMap = finalizeCapMap(own.capMap);
+    const finalizedEffectiveMap = new Map();
+    for (const [cap, entry] of effectiveMap.entries()) {
+      finalizedEffectiveMap.set(cap, {
+        capability: entry.capability,
+        ungated: entry.ungated,
+        own: entry.own,
+        delegated: entry.delegated,
+        firstHops: Array.from(entry.firstHops),
+        sources: Array.from(entry.sources),
+        scopes: Array.from(entry.scopes),
+        ungatedScopes: Array.from(entry.ungatedScopes),
+      });
+    }
+
+    const effectiveList = Array.from(finalizedEffectiveMap.values());
 
     results.set(agent.name, {
       agent,
@@ -248,10 +262,10 @@ export function analyzeCapabilities(policy) {
       wildcardScopes: own.wildcardScopes,
       unknownScopes: own.unknownScopes,
       scopeGating: own.scopeGating,
-      ownCapabilities: serializeCapMap(own.capMap),
-      ownMap: own.capMap,
+      ownCapabilities: serializeCapMap(finalizedOwnMap),
+      ownMap: finalizedOwnMap,
       effectiveCapabilities: effectiveList,
-      effectiveMap,
+      effectiveMap: finalizedEffectiveMap,
       cycle,
     });
   }
