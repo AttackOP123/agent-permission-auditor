@@ -6,6 +6,7 @@ import { validatePolicy } from './validate.js';
 import { analyzeCapabilities } from './capabilities.js';
 import { evaluateAgentRules } from './rules.js';
 import { SEVERITY_ORDER, buildChecklist, buildSuggestedPolicy } from './policy.js';
+import { buildDelegationGraph, compareReports, diffPolicies } from './diff.js';
 
 export const SEVERITY_WEIGHTS = Object.freeze({
   critical: 0.6,
@@ -106,6 +107,7 @@ function evaluateCore(policy) {
     counts,
     allFindings,
     agentResults,
+    delegation_graph: buildDelegationGraph(policy, capByAgent),
   };
 }
 
@@ -120,8 +122,17 @@ export function audit(raw) {
   const core = evaluateCore(policy);
 
   const { suggested_policy, removed_scopes } = buildSuggestedPolicy(policy);
-  const projectedCore = evaluateCore(validatePolicy(suggested_policy));
+  const validatedSuggested = validatePolicy(suggested_policy);
+  const projectedCore = evaluateCore(validatedSuggested);
   const checklist = buildChecklist(core.allFindings);
+  const policy_diff = diffPolicies(policy, validatedSuggested);
+  const comparison = compareReports(
+    { summary: { overall_score: core.overall_score, rating: core.rating }, agents: core.agentResults },
+    {
+      summary: { overall_score: projectedCore.overall_score, rating: projectedCore.rating },
+      agents: projectedCore.agentResults,
+    }
+  );
 
   return {
     owner: core.owner,
@@ -135,9 +146,13 @@ export function audit(raw) {
       projected_rating: projectedCore.rating,
     },
     agents: core.agentResults,
+    delegation_graph: core.delegation_graph,
     recommendations: {
       checklist,
       removed_scopes,
+      policy_diff,
+      resolved_findings: comparison.resolved,
+      remaining_findings: projectedCore.allFindings,
       suggested_policy,
     },
   };
