@@ -22,7 +22,7 @@ Agent Permission Auditor takes a JSON description of your AI agents and their pe
 3. **Effective Capability Matrix & Delegation Graph** mapping every agent across all 8 capabilities (direct vs. delegated, gated vs. ungated) and flagging delegation cycles.
 4. **Field-Level Policy Diff & Remediation Checklist** showing exact configuration changes, automatically resolved findings, and a deduplicated checklist ordered by severity.
 5. **Measured Projected Score:** Automatically re-audits the suggested policy so the risk reduction is quantified before applying changes.
-6. **Production Exports & CI Integration:** Export Markdown, JSON, and SARIF v2.1.0 reports, or run baseline policy comparisons (`--baseline`) in CI.
+6. **Production Exports, Visual Builder & CI Integration:** Export Markdown, JSON, and SARIF v2.1.0 reports, run baseline policy comparisons (`--baseline` in CLI or live in the browser), build/edit agents visually, and browse the built-in Rules & Scopes reference.
 
 Both the **CLI** (`bin/audit.js`) and the **browser UI** (`web/app.js`) import the exact same zero-dependency ES module engine (`src/`). All browser analysis runs locally with zero network transmission of user policies.
 
@@ -41,6 +41,7 @@ npm run audit -- examples/risky.json
 npm run audit -- examples/safer.json --format markdown
 npm run audit -- examples/risky.json --fail-on high --format sarif
 npm run audit -- examples/safer.json --baseline examples/risky.json
+npm run audit -- --list-rules
 
 # 3. Start the local web UI (http://127.0.0.1:8080)
 npm start
@@ -122,7 +123,7 @@ Raw JSON ──► validate.js ──► capabilities.js ──► rules.js ─�
 | **Code Quality** | Modular single-purpose ESM files in `src/scopes.js`, `src/validate.js`, `src/capabilities.js`, `src/rules.js`, `src/policy.js`, `src/diff.js`, `src/engine.js`, `src/format.js`, `bin/audit.js`, `server/serve.js` |
 | **Security** | Allowlist validation & prototype-pollution immunity (`src/validate.js`, `src/scopes.js`), `256 KB` CLI/UI size check (`bin/audit.js`, `web/app.js`), strict CSP/headers/path-traversal blocking & `/healthz` probe (`server/serve.js`), `textContent`-only DOM rendering (`web/app.js`), non-root container (`Dockerfile`) |
 | **Efficiency** | Zero dependencies, O(V + E) BFS delegation traversal (`src/capabilities.js`), pre-read `stat()` size guard (`bin/audit.js`), fast `node --test` execution |
-| **Testing** | 43 automated tests across 10 suites in `test/*.test.js` covering validation, capabilities, all 13 rules, scoring, policy diff & stability, SARIF/Markdown/Text formatters, CLI exit codes & `--baseline`, and server security; CI via `.github/workflows/ci.yml` |
+| **Testing** | 44 automated tests across 10 suites in `test/*.test.js` covering validation, capabilities, all 13 rules, scoring, policy diff & stability, SARIF/Markdown/Text formatters, CLI exit codes & `--baseline` / `--list-rules`, and server security; CI via `.github/workflows/ci.yml` |
 | **Accessibility** | Semantic landmarks, skip link, single `<h1>`, real `<label>`, `role="status"` live region, text+color severity badges, `44px` touch targets, `:focus-visible` outlines, high-contrast light/dark themes, `prefers-reduced-motion`, 360px responsive layout (`web/index.html`, `web/styles.css`, `web/app.js`) |
 | **Problem Statement Alignment** | Models combinatorial AI agent risk (`LETHAL_TRIFECTA`, `INJECTION_TO_ACTION`, transitive delegation escalation, missing spend/expiry/audit guardrails) and quantifies improvement via suggested policy re-auditing (`examples/risky.json`, `examples/safer.json`, `src/engine.js`) |
 
