@@ -1,0 +1,24 @@
+{
+  "owner": "Personal Workspace (Hardened Example)",
+  "agents": [
+    {
+      "name": "inbox-drafter",
+      "scopes": ["calendar.read", "email.send"],
+      "requires_approval": ["email.send"],
+      "scope_expiry_days": 14,
+      "audit_log": true,
+      "third_party_sharing": false,
+      "data_retention_days": 30
+    },
+    {
+      "name": "expense-assistant",
+      "scopes": ["banking.read", "payments.send"],
+      "requires_approval": ["payments.send"],
+      "spend_limit_per_day": 50,
+      "scope_expiry_days": 30,
+      "audit_log": true,
+      "third_party_sharing": false,
+      "data_retention_days": 30
+    }
+  ]
+}

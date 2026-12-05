@@ -1,0 +1,20 @@
+{
+  "owner": "Personal Workspace (High-Risk Example)",
+  "agents": [
+    {
+      "name": "inbox-assistant",
+      "scopes": ["email.read", "email.send", "contacts.read"],
+      "third_party_sharing": true,
+      "delegates_to": ["finance-agent"]
+    },
+    {
+      "name": "finance-agent",
+      "scopes": ["banking.read", "payments.send", "passwords.read"],
+      "data_retention_days": 365
+    },
+    {
+      "name": "research-browser",
+      "scopes": ["web.browse", "files.*"]
+    }
+  ]
+}
