@@ -1,0 +1,9 @@
+node_modules
+.git
+.github
+test
+bin
+*.log
+.env
+README.md
+LICENSE

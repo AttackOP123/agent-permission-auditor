@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Permission Auditor</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">APA</span>
+        <div>
+          <h1>Agent Permission Auditor</h1>
+          <p class="subtitle">Deterministic combinatorial risk &amp; delegation analysis for AI agents — runs 100% locally in your browser.</p>
+        </div>
+      </div>
+      <button type="button" id="theme-toggle" class="btn btn-secondary" aria-pressed="false">
+        Dark theme
+      </button>
+    </div>
+  </header>
+
+  <main id="main-content" class="container main-layout">
+    <section class="panel input-panel" aria-labelledby="policy-section-heading">
+      <div class="panel-header">
+        <h2 id="policy-section-heading">Agent Policy JSON</h2>
+        <div class="toolbar" role="group" aria-label="Example policy actions">
+          <button type="button" id="load-risky" class="btn btn-secondary">Load Risky Example</button>
+          <button type="button" id="load-safer" class="btn btn-secondary">Load Safer Example</button>
+          <button type="button" id="audit-btn" class="btn btn-primary">Audit Policy</button>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label for="policy-input" class="field-label">
+          Describe your agents, scopes, approvals, limits, expiry, and delegation links (max 256 KB, 50 agents):
+        </label>
+        <textarea
+          id="policy-input"
+          class="policy-textarea"
+          rows="16"
+          spellcheck="false"
+          aria-describedby="status-region"
+        ></textarea>
+      </div>
+
+      <div id="status-region" class="status-banner" role="status" aria-live="polite">
+        Load an example or paste a policy JSON document, then select Audit Policy.
+      </div>
+    </section>
+
+    <section id="results-section" class="results-layout" aria-labelledby="results-heading" hidden>
+      <div class="panel summary-panel">
+        <div class="panel-header">
+          <h2 id="results-heading">Audit Summary</h2>
+          <div class="toolbar">
+            <button type="button" id="download-md" class="btn btn-secondary">Download Markdown</button>
+          </div>
+        </div>
+
+        <div class="score-grid" id="summary-cards"></div>
+      </div>
+
+      <div class="panel" aria-labelledby="agents-heading">
+        <h2 id="agents-heading">Per-Agent Findings</h2>
+        <div id="agents-container" class="agents-list"></div>
+      </div>
+
+      <div class="two-col">
+        <div class="panel" aria-labelledby="checklist-heading">
+          <h2 id="checklist-heading">Ordered Remediation Checklist</h2>
+          <ol id="checklist-list" class="checklist"></ol>
+          <div id="removed-scopes-block" class="removed-block" hidden>
+            <h3>Removed Scopes</h3>
+            <ul id="removed-scopes-list" class="removed-list"></ul>
+          </div>
+        </div>
+
+        <div class="panel" aria-labelledby="suggested-heading">
+          <div class="panel-header">
+            <h2 id="suggested-heading">Suggested Tighter Policy</h2>
+            <button type="button" id="use-suggested" class="btn btn-secondary">Audit This Suggestion</button>
+          </div>
+          <pre id="suggested-policy-code" class="code-block"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>Zero network calls with your policy data. Zero runtime dependencies. Same deterministic engine powers both CLI and browser UI.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
