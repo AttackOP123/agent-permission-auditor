@@ -1,0 +1,74 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer, resolvePublicPath, SECURITY_HEADERS } from '../server/serve.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+async function withServer(fn) {
+  const server = createServer(ROOT);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  try {
+    await fn(baseUrl);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+describe('static server security and routing', () => {
+  it('resolvePublicPath allows web/, src/, and examples/ and blocks traversal, null bytes, and unknown extensions', () => {
+    const rootRes = resolvePublicPath('/', ROOT);
+    assert.equal(rootRes.ok, true);
+    assert.equal(rootRes.filePath, path.join(ROOT, 'web', 'index.html'));
+
+    const srcRes = resolvePublicPath('/src/engine.js', ROOT);
+    assert.equal(srcRes.ok, true);
+
+    const exRes = resolvePublicPath('/examples/risky.json', ROOT);
+    assert.equal(exRes.ok, true);
+
+    for (const badPath of [
+      '/../package.json',
+      '/src/../package.json',
+      '/src/%2e%2e/package.json',
+      '/src/%2E%2E%2Fserver/serve.js',
+      '/src/engine.js%00.png',
+      '/src/engine.js\0',
+      '/server/serve.js',
+      '/package.json',
+      '/src/engine.txt',
+      '/README.md',
+    ]) {
+      const blocked = resolvePublicPath(badPath, ROOT);
+      assert.equal(blocked.ok, false, `Expected ${badPath} to be blocked`);
+    }
+  });
+
+  it('serves allowed files with strict CSP and security headers, and rejects POST', async () => {
+    await withServer(async (baseUrl) => {
+      const engineRes = await fetch(`${baseUrl}/src/engine.js`);
+      assert.equal(engineRes.status, 200);
+      assert.equal(
+        engineRes.headers.get('content-security-policy'),
+        SECURITY_HEADERS['Content-Security-Policy']
+      );
+      assert.equal(engineRes.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(engineRes.headers.get('referrer-policy'), 'no-referrer');
+      assert.equal(engineRes.headers.get('cross-origin-resource-policy'), 'same-origin');
+
+      const headRes = await fetch(`${baseUrl}/examples/safer.json`, { method: 'HEAD' });
+      assert.equal(headRes.status, 200);
+      assert.equal(await headRes.text(), '');
+
+      const postRes = await fetch(`${baseUrl}/examples/safer.json`, { method: 'POST' });
+      assert.equal(postRes.status, 405);
+
+      const blockedRes = await fetch(`${baseUrl}/package.json`);
+      assert.equal(blockedRes.status, 403);
+    });
+  });
+});
