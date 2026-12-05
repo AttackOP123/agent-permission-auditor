@@ -16,6 +16,8 @@ import {
   ruleLongRetention,
   ruleDelegationEscalation,
   ruleDelegationCycle,
+  RULE_METADATA,
+  ALL_RULES,
 } from '../src/rules.js';
 
 function analyzeSingle(policyObj, agentName = null) {
@@ -188,5 +190,11 @@ describe('security rules', () => {
     );
     assert.equal(ruleDelegationCycle(cycle).severity, 'medium');
     assert.match(ruleDelegationCycle(cycle).detail, /a -> b -> a/);
+  });
+
+  it('RULE_METADATA documents all 13 rules', () => {
+    assert.equal(RULE_METADATA.length, ALL_RULES.length);
+    assert.equal(RULE_METADATA.length, 13);
+    assert.ok(RULE_METADATA.every((r) => r.id && r.title && r.condition && r.severity));
   });
 });

@@ -422,6 +422,87 @@ export function ruleDelegationCycle(ctx) {
   });
 }
 
+export const RULE_METADATA = Object.freeze([
+  Object.freeze({
+    id: 'LETHAL_TRIFECTA',
+    title: 'Lethal Trifecta',
+    condition: 'Combines private data, untrusted input, and outbound communication (direct or delegated).',
+    severity: 'critical (ungated outbound) / medium (gated)',
+  }),
+  Object.freeze({
+    id: 'MONEY_CONTROLS',
+    title: 'Financial Controls',
+    condition: 'Financial scopes missing a daily spend limit, exceeding 500, or running without approval.',
+    severity: 'critical / high / medium',
+  }),
+  Object.freeze({
+    id: 'INJECTION_TO_ACTION',
+    title: 'Prompt Injection to Action',
+    condition: 'Processes untrusted input while reaching ungated money, destructive, credential, execute, or physical capabilities.',
+    severity: 'high',
+  }),
+  Object.freeze({
+    id: 'CREDENTIAL_ACCESS',
+    title: 'Credential Exposure',
+    condition: 'Direct access to passwords or account management scopes.',
+    severity: 'critical (with ungated egress) / high',
+  }),
+  Object.freeze({
+    id: 'DESTRUCTIVE_UNGATED',
+    title: 'Ungated Destructive Action',
+    condition: 'Write, delete, or shell capabilities enabled without human approval.',
+    severity: 'high',
+  }),
+  Object.freeze({
+    id: 'BROAD_SCOPE',
+    title: 'Wildcard Scope',
+    condition: 'Uses *, x.*, or x.all instead of explicit least-privilege scopes.',
+    severity: 'high',
+  }),
+  Object.freeze({
+    id: 'UNKNOWN_SCOPE',
+    title: 'Unrecognized Scope',
+    condition: 'Declares a scope absent from the audited capability catalog.',
+    severity: 'medium',
+  }),
+  Object.freeze({
+    id: 'NO_EXPIRY',
+    title: 'Missing or Long Scope Expiry',
+    condition: 'Sensitive scopes lack scope_expiry_days or exceed 90 days.',
+    severity: 'medium',
+  }),
+  Object.freeze({
+    id: 'NO_AUDIT_LOG',
+    title: 'Missing Audit Logging',
+    condition: 'High-impact scopes configured with audit_log disabled.',
+    severity: 'medium',
+  }),
+  Object.freeze({
+    id: 'THIRD_PARTY_SHARING',
+    title: 'Third-Party Data Sharing',
+    condition: 'third_party_sharing enabled for agent data.',
+    severity: 'high (banking/passwords/health) / medium',
+  }),
+  Object.freeze({
+    id: 'LONG_RETENTION',
+    title: 'Extended Data Retention',
+    condition: 'Private data scopes retained longer than 90 days.',
+    severity: 'low',
+  }),
+  Object.freeze({
+    id: 'DELEGATION_ESCALATION',
+    title: 'Delegation Privilege Escalation',
+    condition: 'Inherits new or ungated high-impact capabilities via delegates_to.',
+    severity: 'high (with untrusted input) / medium',
+  }),
+  Object.freeze({
+    id: 'DELEGATION_CYCLE',
+    title: 'Delegation Cycle',
+    condition: 'Agent participates in a circular delegates_to chain.',
+    severity: 'medium',
+  }),
+]);
+
 export const ALL_RULES = Object.freeze([
   ruleLethalTrifecta,
   ruleMoneyControls,

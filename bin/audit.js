@@ -6,6 +6,7 @@ import { audit } from '../src/engine.js';
 import { compareReports } from '../src/diff.js';
 import { toMarkdown, toSarif, toText } from '../src/format.js';
 import { SEVERITY_ORDER } from '../src/policy.js';
+import { RULE_METADATA } from '../src/rules.js';
 import { MAX_INPUT_BYTES, ValidationError } from '../src/validate.js';
 
 const VALID_FORMATS = new Set(['text', 'markdown', 'json', 'sarif']);
@@ -13,7 +14,7 @@ const VALID_FAIL_ON = new Set(['critical', 'high', 'medium', 'low']);
 
 function printUsage() {
   process.stderr.write(
-    'Usage: audit <file.json> [--format text|markdown|json|sarif] [--fail-on critical|high|medium|low] [--baseline <prev.json>]\n'
+    'Usage: audit <file.json> [--format text|markdown|json|sarif] [--fail-on critical|high|medium|low] [--baseline <prev.json>] [--list-rules]\n'
   );
 }
 
@@ -27,6 +28,9 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') {
       return { help: true };
+    }
+    if (arg === '--list-rules') {
+      return { listRules: true };
     }
     if (arg === '--format' || arg.startsWith('--format=')) {
       const value = arg.includes('=') ? arg.split('=')[1] : argv[++i];
@@ -120,6 +124,13 @@ async function main() {
   const parsed = parseArgs(process.argv.slice(2));
   if (parsed.help) {
     printUsage();
+    process.exitCode = 0;
+    return;
+  }
+  if (parsed.listRules) {
+    for (const rule of RULE_METADATA) {
+      process.stdout.write(`${rule.id} [${rule.severity}] — ${rule.condition}\n`);
+    }
     process.exitCode = 0;
     return;
   }

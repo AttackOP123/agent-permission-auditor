@@ -63,6 +63,11 @@ describe('example policies and CLI', () => {
     assert.equal(compared.code, 0);
     assert.match(compared.stdout, /Baseline Comparison/);
     assert.match(compared.stdout, /\[-89\]/);
+
+    const rules = await runCli(['--list-rules']);
+    assert.equal(rules.code, 0);
+    assert.match(rules.stdout, /LETHAL_TRIFECTA/);
+    assert.match(rules.stdout, /DELEGATION_CYCLE/);
   });
 
   it('exits 2 on bad usage, missing file, invalid policy, and oversized file', async () => {
