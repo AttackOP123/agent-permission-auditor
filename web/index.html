@@ -13,7 +13,7 @@
     <div class="wrap topbar-row">
       <div>
         <h1>Agent Permission Auditor</h1>
-        <p class="lede">Check AI agent permission JSON for risky combinations, delegation paths, and missing limits.</p>
+        <p class="lede">Deterministic permission, delegation, and risk audit for AI agent policies.</p>
       </div>
       <button type="button" id="theme-toggle" class="btn btn-quiet" aria-pressed="false">
         Dark mode
@@ -24,67 +24,129 @@
   <main id="main-content" class="wrap main-content">
     <section class="section-block" aria-labelledby="policy-section-heading">
       <div class="section-head">
-        <h2 id="policy-section-heading">Policy JSON</h2>
-        <div class="actions" role="group" aria-label="Policy actions">
+        <h2 id="policy-section-heading">Policy Input</h2>
+        <div class="actions" role="group" aria-label="Policy input actions">
           <button type="button" id="load-risky" class="btn btn-quiet">Risky example</button>
           <button type="button" id="load-safer" class="btn btn-quiet">Safer example</button>
+          <button type="button" id="import-btn" class="btn btn-quiet">Import .json</button>
+          <input type="file" id="file-input" class="sr-only" accept=".json,application/json">
+          <button type="button" id="format-btn" class="btn btn-quiet">Format JSON</button>
           <button type="button" id="audit-btn" class="btn btn-primary">Run audit</button>
         </div>
       </div>
 
       <label for="policy-input" class="input-label">
-        Paste or edit your agent policy (runs locally in your browser; max 256 KB, 50 agents):
+        Paste, import, or edit your agent policy JSON (evaluated locally in this tab; max 256 KB, 50 agents):
       </label>
       <textarea
         id="policy-input"
         class="editor"
-        rows="14"
+        rows="13"
         spellcheck="false"
         aria-describedby="status-region"
       ></textarea>
 
       <p id="status-region" class="status-line" role="status" aria-live="polite">
-        Load an example or paste policy JSON, then choose Run audit.
+        Load an example, import a JSON file, or paste a policy, then choose Run audit.
       </p>
     </section>
 
     <section id="results-section" class="results-area" aria-labelledby="results-heading" hidden>
       <div class="section-block">
         <div class="section-head">
-          <h2 id="results-heading">Summary</h2>
-          <button type="button" id="download-md" class="btn btn-quiet">Download Markdown</button>
+          <h2 id="results-heading">Audit Summary</h2>
+          <div class="actions" role="group" aria-label="Export report actions">
+            <button type="button" id="download-md" class="btn btn-quiet">Markdown</button>
+            <button type="button" id="download-json" class="btn btn-quiet">JSON Report</button>
+            <button type="button" id="download-sarif" class="btn btn-quiet">SARIF</button>
+          </div>
         </div>
 
         <dl id="summary-cards" class="summary-strip"></dl>
       </div>
 
-      <div class="section-block" aria-labelledby="agents-heading">
-        <h2 id="agents-heading">Agents &amp; Findings</h2>
-        <div id="agents-container" class="agent-list"></div>
-      </div>
-
-      <div class="section-block" aria-labelledby="checklist-heading">
-        <h2 id="checklist-heading">Remediation Checklist</h2>
-        <ol id="checklist-list" class="checklist"></ol>
-        <div id="removed-scopes-block" class="removed-wrap" hidden>
-          <h3>Removed scopes in suggested policy</h3>
-          <ul id="removed-scopes-list" class="plain-list"></ul>
+      <div class="tabs-shell">
+        <div class="tablist" role="tablist" aria-label="Audit report views">
+          <button type="button" role="tab" id="tab-findings" aria-selected="true" aria-controls="panel-findings" class="tab-btn">
+            Findings
+          </button>
+          <button type="button" role="tab" id="tab-matrix" aria-selected="false" aria-controls="panel-matrix" tabindex="-1" class="tab-btn">
+            Capability Matrix &amp; Delegation
+          </button>
+          <button type="button" role="tab" id="tab-diff" aria-selected="false" aria-controls="panel-diff" tabindex="-1" class="tab-btn">
+            Policy Diff &amp; Checklist
+          </button>
+          <button type="button" role="tab" id="tab-suggested" aria-selected="false" aria-controls="panel-suggested" tabindex="-1" class="tab-btn">
+            Suggested Policy
+          </button>
         </div>
-      </div>
 
-      <div class="section-block" aria-labelledby="suggested-heading">
-        <div class="section-head">
-          <h2 id="suggested-heading">Suggested Policy</h2>
-          <button type="button" id="use-suggested" class="btn btn-quiet">Load &amp; re-audit suggestion</button>
+        <div id="panel-findings" role="tabpanel" aria-labelledby="tab-findings" class="tab-panel">
+          <div class="filter-bar">
+            <div class="filter-group" role="group" aria-label="Filter by severity">
+              <button type="button" class="btn btn-filter" data-sev="all" aria-pressed="true">All</button>
+              <button type="button" class="btn btn-filter" data-sev="critical" aria-pressed="false">Critical</button>
+              <button type="button" class="btn btn-filter" data-sev="high" aria-pressed="false">High</button>
+              <button type="button" class="btn btn-filter" data-sev="medium" aria-pressed="false">Medium</button>
+              <button type="button" class="btn btn-filter" data-sev="low" aria-pressed="false">Low</button>
+            </div>
+            <div class="search-field">
+              <label for="finding-search" class="sr-only">Filter findings by agent, rule, or scope</label>
+              <input
+                type="search"
+                id="finding-search"
+                class="search-input"
+                placeholder="Filter by agent, rule, or scope..."
+              >
+            </div>
+          </div>
+          <div id="agents-container" class="agent-list"></div>
         </div>
-        <pre id="suggested-policy-code" class="code-view"></pre>
+
+        <div id="panel-matrix" role="tabpanel" aria-labelledby="tab-matrix" class="tab-panel" hidden>
+          <h3 class="panel-subheading">Effective Capability Matrix</h3>
+          <p class="panel-note">Shows direct and delegated reachability across all 8 capabilities and whether human approval gates each path.</p>
+          <div class="table-wrap" tabindex="0" aria-label="Effective capability matrix table">
+            <table id="matrix-table" class="data-table"></table>
+          </div>
+
+          <h3 class="panel-subheading spaced-top">Delegation Edges</h3>
+          <div id="delegation-container"></div>
+        </div>
+
+        <div id="panel-diff" role="tabpanel" aria-labelledby="tab-diff" class="tab-panel" hidden>
+          <h3 class="panel-subheading">Changes in Suggested Policy</h3>
+          <div id="diff-container"></div>
+
+          <h3 class="panel-subheading spaced-top">Findings Resolved by Suggested Policy</h3>
+          <ul id="resolved-list" class="plain-list"></ul>
+
+          <h3 class="panel-subheading spaced-top">Ordered Remediation Checklist</h3>
+          <ol id="checklist-list" class="checklist"></ol>
+
+          <div id="removed-scopes-block" class="removed-wrap" hidden>
+            <h3 class="panel-subheading">Removed Scopes</h3>
+            <ul id="removed-scopes-list" class="plain-list"></ul>
+          </div>
+        </div>
+
+        <div id="panel-suggested" role="tabpanel" aria-labelledby="tab-suggested" class="tab-panel" hidden>
+          <div class="section-head">
+            <h3 class="panel-subheading">Suggested Tighter Policy JSON</h3>
+            <div class="actions">
+              <button type="button" id="copy-suggested" class="btn btn-quiet">Copy JSON</button>
+              <button type="button" id="use-suggested" class="btn btn-primary">Load &amp; re-audit suggestion</button>
+            </div>
+          </div>
+          <pre id="suggested-policy-code" class="code-view"></pre>
+        </div>
       </div>
     </section>
   </main>
 
   <footer class="footer">
     <div class="wrap">
-      <p>Local deterministic check — no data leaves this browser tab.</p>
+      <p>Zero runtime dependencies. Deterministic engine shared with the CLI (`bin/audit.js`).</p>
     </div>
   </footer>
 
