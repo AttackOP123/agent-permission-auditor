@@ -18,8 +18,8 @@ Over the next five years, individuals and small teams will routinely grant AI ag
 Agent Permission Auditor takes a JSON description of your AI agents and their permissions and produces:
 
 1. **0–100 Risk Score & Rating** per agent and overall (`minimal`, `low`, `medium`, `high`, `critical`).
-2. **Plain-Language Findings & Single-Fix Actions** across 13 deterministic security rules with exact fixes, implicated scopes, and per-finding remediation buttons.
-3. **SVG Delegation Graph, Attack-Path Simulator & Capability Matrix** visualizing agent delegation chains, step-by-step exploit paths (`LETHAL_TRIFECTA`, `INJECTION_TO_ACTION`, `CREDENTIAL_ACCESS`, `DELEGATION_ESCALATION`), and all 8 capabilities.
+2. **Plain-Language Storyboard, Everyday Mode & Quick Task Wizard ([story.js](src/story.js), [web/](web/index.html)):** Switch between **Everyday Mode** (`A+`–`F` Trust Grades, *"What Could Actually Go Wrong?"* story cards, friendly issue analogies) and **Engineer Mode**, or build an AI team in 3 steps with zero JSON required.
+3. **Interactive Attack Replay, SVG Delegation Graph & Capability Matrix:** Run live step-by-step simulated attacks (*Malicious Email*, *Poisoned Webpage*, *Crafted Chat Message*) directly on the SVG topology graph—then apply a role split and watch the attack get blocked at the boundary.
 4. **Hardened Policy & Least-Privilege Role Split** comparing a topology-preserving hardened policy (`suggested_policy`) against an aggressive least-privilege split (`split_policy`, driving `examples/risky.json` from `89` down to `0`).
 5. **Real-World Config Importers (`mcp.json`, Tool Manifests):** Deterministically imports MCP `mcpServers` and OpenAI/function-calling tool manifests via CLI (`--import auto|mcp|tools`) or browser UI.
 6. **Production Exports, Permalinks & CI Integration:** Export Markdown, JSON, and SARIF v2.1.0 reports, compare baselines (`--baseline`), share client-side `#policy=` links, and generate CI workflows (`--init-ci`).
@@ -122,10 +122,10 @@ Raw JSON ──► validate.js ──► capabilities.js ──► rules.js ─�
 
 | Criterion | Files Satisfying It |
 | --- | --- |
-| **Code Quality** | Modular single-purpose ESM files in `src/scopes.js`, `src/validate.js`, `src/capabilities.js`, `src/rules.js`, `src/policy.js`, `src/diff.js`, `src/attack-paths.js`, `src/split.js`, `src/importers.js`, `src/engine.js`, `src/format.js`, `bin/audit.js`, `server/serve.js` |
+| **Code Quality** | Modular single-purpose ESM files in `src/scopes.js`, `src/validate.js`, `src/capabilities.js`, `src/rules.js`, `src/policy.js`, `src/diff.js`, `src/attack-paths.js`, `src/split.js`, `src/importers.js`, `src/story.js`, `src/engine.js`, `src/format.js`, `bin/audit.js`, `server/serve.js` |
 | **Security** | Formal threat model in `SECURITY.md`, allowlist validation & prototype-pollution immunity (`src/validate.js`, `src/scopes.js`), `256 KB` CLI/UI size check (`bin/audit.js`, `web/app.js`), strict CSP/headers/path-traversal blocking & `/healthz` probe (`server/serve.js`, `netlify.toml`), `textContent`/`createElementNS`-only DOM rendering (`web/app.js`), non-root container (`Dockerfile`) |
 | **Efficiency** | Zero dependencies, O(V + E) BFS delegation & attack-path traversal (`src/capabilities.js`, `src/attack-paths.js`), pre-read `stat()` size guard (`bin/audit.js`), 50-agent dense-graph fuzz benchmark (`test/fuzz.test.js`) |
-| **Testing** | 56 automated tests across 16 suites (`npm test` & `npm run test:coverage`) covering validation, capabilities, all 13 rules, attack paths, role splits, MCP/tool importers, policy diff, SARIF/Markdown/Text formatters, CLI flags, static build, 120-trial fuzzing, accessibility/CSP parity (`test/a11y-csp.test.js`), and server security; CI via `.github/workflows/ci.yml` |
+| **Testing** | 58 automated tests across 17 suites (`npm test` & `npm run test:coverage`) covering validation, capabilities, all 13 rules, attack paths, role splits, MCP/tool importers, plain-language stories & attack simulation, policy diff, SARIF/Markdown/Text formatters, CLI flags, static build, 120-trial fuzzing, accessibility/CSP parity (`test/a11y-csp.test.js`), and server security; CI via `.github/workflows/ci.yml` |
 | **Accessibility** | Semantic landmarks, skip link, single `<h1>`, real `<label>`, `role="status"` live region, text+color severity badges, `44px` touch targets, `:focus-visible` outlines, high-contrast light/dark themes, `prefers-reduced-motion`, 360px responsive layout (`web/index.html`, `web/styles.css`, `web/app.js`) |
 | **Problem Statement Alignment** | Models combinatorial AI agent risk (`LETHAL_TRIFECTA`, `INJECTION_TO_ACTION`, transitive delegation escalation, missing spend/expiry/audit guardrails) and quantifies improvement via suggested policy re-auditing (`examples/risky.json`, `examples/safer.json`, `src/engine.js`) |
 
@@ -189,6 +189,7 @@ agent-permission-auditor/
 │   ├── rules.js                # 13 pure security rule evaluators + metadata
 │   ├── scopes.js               # Scope-to-capability catalog & wildcards
 │   ├── split.js                # Least-privilege role splitter & single-fix engine
+│   ├── story.js                # Everyday Mode stories, A+..F grades & attack simulator
 │   └── validate.js             # Allowlist validator & normalizer
 ├── test/                       # node:test suites (unit, CLI, server, fuzz, a11y/CSP)
 ├── web/                        # Accessible browser UI (textContent/createElementNS only)

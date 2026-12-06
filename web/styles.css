@@ -146,6 +146,10 @@ h2 {
   margin-top: 1.5rem;
 }
 
+.spaced-top-sm {
+  margin-top: 0.75rem;
+}
+
 .panel-note {
   margin: 0 0 0.75rem 0;
   color: var(--text-muted);
@@ -299,8 +303,8 @@ h2 {
 .builder-toggles {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem 1.5rem;
-  margin-top: 0.75rem;
+  gap: 0.35rem 1.5rem;
+  margin-top: 0.45rem;
 }
 
 .check-row {
@@ -335,13 +339,8 @@ h2 {
 
 .scope-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-  gap: 0.15rem 0.75rem;
-}
-
-.scope-grid .check-row {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.81rem;
+  grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
+  gap: 0.1rem 0.75rem;
 }
 
 .builder-actions {
@@ -400,6 +399,18 @@ h2 {
   color: var(--text-muted);
 }
 
+.grade-badge {
+  display: inline-block;
+  min-width: 2.1rem;
+  text-align: center;
+  padding: 0.08rem 0.45rem;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  font-size: 0.84rem;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
 .risk-meter {
   display: block;
   width: 100%;
@@ -413,6 +424,48 @@ h2 {
 .risk-meter-medium { accent-color: var(--sev-medium); }
 .risk-meter-low { accent-color: var(--sev-low); }
 .risk-meter-minimal { accent-color: var(--sev-minimal); }
+
+.storyboard-wrap {
+  margin-top: 1rem;
+}
+
+.story-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.75rem;
+}
+
+.story-card {
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: 4px;
+  padding: 0.75rem 0.85rem;
+  background: var(--bg);
+}
+
+.story-card.sev-critical { border-left-color: var(--sev-critical); background: var(--bg); color: var(--text); }
+.story-card.sev-high { border-left-color: var(--sev-high); background: var(--bg); color: var(--text); }
+.story-card.sev-medium { border-left-color: var(--sev-medium); background: var(--bg); color: var(--text); }
+.story-card.sev-low { border-left-color: var(--sev-low); background: var(--bg); color: var(--text); }
+.story-card.sev-minimal { border-left-color: var(--sev-minimal); background: var(--bg); color: var(--text); }
+
+.story-title {
+  margin: 0 0 0.3rem 0;
+  font-size: 0.93rem;
+  font-weight: 650;
+}
+
+.story-text {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.story-outcome {
+  margin: 0.35rem 0 0 0;
+  font-size: 0.85rem;
+  font-weight: 550;
+}
 
 .baseline-box {
   margin-top: 0.85rem;
@@ -630,6 +683,31 @@ h2 {
   color: var(--text-muted);
 }
 
+.sim-controls-box {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.85rem;
+  background: var(--bg-subtle);
+}
+
+.sim-output {
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.sim-step-blocked {
+  color: var(--sev-minimal);
+  font-weight: 600;
+}
+
+.sim-step-impact {
+  color: var(--sev-critical);
+  font-weight: 600;
+}
+
 .graph-wrap {
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -661,6 +739,11 @@ h2 {
   stroke-dasharray: 5 4;
 }
 
+.svg-edge-sim {
+  stroke: var(--sev-critical);
+  stroke-width: 3.4;
+}
+
 .svg-arrow {
   fill: var(--border-strong);
 }
@@ -680,6 +763,18 @@ h2 {
 .svg-node-medium { stroke: var(--sev-medium); stroke-width: 2; }
 .svg-node-low { stroke: var(--sev-low); stroke-width: 1.8; }
 .svg-node-minimal { stroke: var(--sev-minimal); stroke-width: 1.8; }
+
+.svg-node-sim-hit {
+  fill: var(--sev-critical-bg);
+  stroke: var(--sev-critical);
+  stroke-width: 3;
+}
+
+.svg-node-sim-blocked {
+  fill: var(--sev-minimal-bg);
+  stroke: var(--sev-minimal);
+  stroke-width: 3;
+}
 
 .svg-node-title {
   fill: var(--text);

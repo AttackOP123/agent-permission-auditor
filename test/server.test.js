@@ -99,6 +99,7 @@ describe('static server security and routing', () => {
         '/src/attack-paths.js',
         '/src/split.js',
         '/src/importers.js',
+        '/src/story.js',
         '/examples/risky.json',
         '/examples/safer.json',
         '/examples/healthcare-triage.json',

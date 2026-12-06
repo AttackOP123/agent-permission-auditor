@@ -13,18 +13,24 @@
     <div class="wrap topbar-row">
       <div>
         <h1>Agent Permission Auditor</h1>
-        <p class="lede">Evaluate AI agent permissions, delegation paths, attack chains, and safety guardrails.</p>
+        <p class="lede">See what your AI assistants can do together—before a single sneaky message tricks them.</p>
       </div>
-      <button type="button" id="theme-toggle" class="btn btn-quiet" aria-pressed="false">
-        Dark mode
-      </button>
+      <div class="actions">
+        <div class="filter-group" role="group" aria-label="Explanation style">
+          <button type="button" id="audience-everyday" class="btn btn-filter" aria-pressed="true">Everyday Mode</button>
+          <button type="button" id="audience-engineer" class="btn btn-filter" aria-pressed="false">Engineer Mode</button>
+        </div>
+        <button type="button" id="theme-toggle" class="btn btn-quiet" aria-pressed="false">
+          Dark mode
+        </button>
+      </div>
     </div>
   </header>
 
   <main id="main-content" class="wrap main-content">
     <section class="section-block" aria-labelledby="policy-section-heading">
       <div class="section-head">
-        <h2 id="policy-section-heading">Policy Configuration</h2>
+        <h2 id="policy-section-heading">Setup Your AI Team</h2>
         <div class="actions" role="group" aria-label="Policy input actions">
           <label for="preset-select" class="sr-only">Load example preset</label>
           <select id="preset-select" class="text-input preset-select">
@@ -43,19 +49,88 @@
         </div>
       </div>
 
-      <label for="policy-input" class="input-label">
-        Policy configuration (supports native policy JSON, MCP <code>mcpServers</code>, or OpenAI tool manifests)
-      </label>
-      <textarea
-        id="policy-input"
-        class="editor"
-        rows="13"
-        spellcheck="false"
-        aria-describedby="status-region"
-      ></textarea>
+      <details class="builder-details" id="wizard-details" open>
+        <summary class="builder-summary">Quick Task Wizard (No JSON required — 3 steps)</summary>
+        <form id="task-wizard-form" class="builder-form">
+          <fieldset class="scope-fieldset">
+            <legend>1. Which everyday tasks can your AI helpers do?</legend>
+            <div class="scope-grid">
+              <label class="check-row" for="wiz-task-email-read">
+                <input type="checkbox" id="wiz-task-email-read" checked>
+                <span>Read my emails</span>
+              </label>
+              <label class="check-row" for="wiz-task-email-send">
+                <input type="checkbox" id="wiz-task-email-send" checked>
+                <span>Send emails for me</span>
+              </label>
+              <label class="check-row" for="wiz-task-web-browse">
+                <input type="checkbox" id="wiz-task-web-browse">
+                <span>Browse &amp; summarize websites</span>
+              </label>
+              <label class="check-row" for="wiz-task-files">
+                <input type="checkbox" id="wiz-task-files">
+                <span>Read, edit &amp; delete files</span>
+              </label>
+              <label class="check-row" for="wiz-task-money">
+                <input type="checkbox" id="wiz-task-money" checked>
+                <span>Check bank &amp; pay bills</span>
+              </label>
+              <label class="check-row" for="wiz-task-health">
+                <input type="checkbox" id="wiz-task-health">
+                <span>Read health records</span>
+              </label>
+              <label class="check-row" for="wiz-task-home">
+                <input type="checkbox" id="wiz-task-home">
+                <span>Control smart home devices</span>
+              </label>
+              <label class="check-row" for="wiz-task-code">
+                <input type="checkbox" id="wiz-task-code">
+                <span>Run code &amp; shell tools</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="builder-grid spaced-top-sm">
+            <div class="form-field">
+              <label for="wiz-team-style">2. How are your helpers organized?</label>
+              <select id="wiz-team-style" class="text-input">
+                <option value="connected">Connected helpers (Inbox hands off to Finance)</option>
+                <option value="all-in-one">One all-in-one assistant</option>
+                <option value="isolated">Isolated specialists (no handoffs)</option>
+              </select>
+            </div>
+          </div>
+
+          <fieldset class="scope-fieldset">
+            <legend>3. Safety guardrails</legend>
+            <div class="builder-toggles">
+              <label class="check-row" for="wiz-guard-approval">
+                <input type="checkbox" id="wiz-guard-approval">
+                <span>Ask me before taking risky actions</span>
+              </label>
+              <label class="check-row" for="wiz-guard-spend">
+                <input type="checkbox" id="wiz-guard-spend">
+                <span>Cap daily spending at 50</span>
+              </label>
+              <label class="check-row" for="wiz-guard-expiry">
+                <input type="checkbox" id="wiz-guard-expiry">
+                <span>Auto-expire keys in 30 days</span>
+              </label>
+              <label class="check-row" for="wiz-guard-audit">
+                <input type="checkbox" id="wiz-guard-audit">
+                <span>Keep an activity log</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="builder-actions">
+            <button type="submit" class="btn btn-primary">Build &amp; Audit My AI Team</button>
+          </div>
+        </form>
+      </details>
 
       <details class="builder-details" id="agent-builder-details">
-        <summary class="builder-summary">Add or update an agent visually</summary>
+        <summary class="builder-summary">Advanced: Add or update one agent in JSON</summary>
         <form id="agent-builder-form" class="builder-form">
           <div class="builder-grid">
             <div class="form-field">
@@ -110,8 +185,24 @@
         </form>
       </details>
 
+      <details class="builder-details" id="json-editor-details">
+        <summary class="builder-summary">Policy JSON Editor (native JSON, MCP <code>mcpServers</code>, or OpenAI tool manifests)</summary>
+        <div class="builder-form">
+          <label for="policy-input" class="input-label">
+            Policy configuration (JSON)
+          </label>
+          <textarea
+            id="policy-input"
+            class="editor"
+            rows="12"
+            spellcheck="false"
+            aria-describedby="status-region"
+          ></textarea>
+        </div>
+      </details>
+
       <p id="status-region" class="status-line" role="status" aria-live="polite">
-        Ready. Select an example or paste a policy configuration to run an audit.
+        Ready. Use the Quick Task Wizard or load an example to run an audit.
       </p>
     </section>
 
@@ -119,19 +210,25 @@
       <div class="section-block">
         <div class="section-head">
           <h2 id="results-heading">Audit Summary</h2>
-          <div class="actions" role="group" aria-label="Baseline and export actions">
-            <button type="button" id="set-baseline" class="btn btn-quiet">Set as baseline</button>
-            <button type="button" id="import-baseline" class="btn btn-quiet">Compare baseline .json</button>
+          <div class="actions" role="group" aria-label="Simulation, baseline, and export actions">
+            <button type="button" id="quick-sim-btn" class="btn btn-primary">Simulate Attack</button>
+            <button type="button" id="set-baseline" class="btn btn-quiet">Set baseline</button>
+            <button type="button" id="import-baseline" class="btn btn-quiet">Compare baseline</button>
             <label for="baseline-file-input" class="sr-only">Import baseline policy JSON file</label>
             <input type="file" id="baseline-file-input" class="sr-only" accept=".json,application/json">
             <button type="button" id="clear-baseline" class="btn btn-quiet" hidden>Clear baseline</button>
-            <button type="button" id="download-md" class="btn btn-quiet">Export Markdown</button>
-            <button type="button" id="download-json" class="btn btn-quiet">Export JSON</button>
-            <button type="button" id="download-sarif" class="btn btn-quiet">Export SARIF</button>
+            <button type="button" id="download-md" class="btn btn-quiet">Markdown</button>
+            <button type="button" id="download-json" class="btn btn-quiet">JSON</button>
+            <button type="button" id="download-sarif" class="btn btn-quiet">SARIF</button>
           </div>
         </div>
 
         <dl id="summary-cards" class="summary-strip"></dl>
+
+        <div id="storyboard-section" class="storyboard-wrap">
+          <h3 class="panel-subheading">What Could Actually Go Wrong?</h3>
+          <div id="storyboard-cards" class="story-grid"></div>
+        </div>
 
         <div id="baseline-panel" class="baseline-box" hidden>
           <div class="section-head">
@@ -149,7 +246,7 @@
             Findings
           </button>
           <button type="button" role="tab" id="tab-matrix" aria-selected="false" aria-controls="panel-matrix" tabindex="-1" class="tab-btn">
-            Graph, Attack Paths &amp; Matrix
+            Graph &amp; Attack Simulator
           </button>
           <button type="button" role="tab" id="tab-diff" aria-selected="false" aria-controls="panel-diff" tabindex="-1" class="tab-btn">
             Policy Diff &amp; Checklist
@@ -177,7 +274,7 @@
                 type="search"
                 id="finding-search"
                 class="search-input"
-                placeholder="Filter by agent, rule, or scope..."
+                placeholder="Filter by agent, issue, or permission..."
               >
             </div>
           </div>
@@ -185,8 +282,35 @@
         </div>
 
         <div id="panel-matrix" role="tabpanel" aria-labelledby="tab-matrix" class="tab-panel" hidden>
-          <h3 class="panel-subheading">Delegation &amp; Blast-Radius Topology</h3>
-          <p class="panel-note">Visualizes agents, delegation arrows, cycles (dashed), and exploit paths. The tables below provide full text equivalents.</p>
+          <div class="sim-controls-box">
+            <div class="section-head">
+              <h3 class="panel-subheading">Interactive Attack Replay</h3>
+              <div class="actions">
+                <label for="sim-trigger" class="sr-only">Choose attack scenario</label>
+                <select id="sim-trigger" class="text-input">
+                  <option value="auto">Auto-pick best attack</option>
+                  <option value="malicious-email">Malicious Email</option>
+                  <option value="malicious-webpage">Poisoned Webpage</option>
+                  <option value="rogue-message">Crafted Chat Message</option>
+                </select>
+                <button type="button" id="sim-run-btn" class="btn btn-primary">Simulate Attack</button>
+                <button type="button" id="sim-step-btn" class="btn btn-quiet">Next Step</button>
+                <button type="button" id="sim-reset-btn" class="btn btn-quiet">Reset</button>
+              </div>
+            </div>
+            <div id="sim-output" class="sim-output" hidden>
+              <div class="section-head">
+                <strong id="sim-verdict"></strong>
+                <button type="button" id="sim-fix-split-btn" class="btn btn-quiet btn-compact" hidden>
+                  Apply Role Split &amp; Re-Test Attack
+                </button>
+              </div>
+              <ol id="sim-steps-list" class="attack-steps"></ol>
+            </div>
+          </div>
+
+          <h3 class="panel-subheading spaced-top">Delegation &amp; Blast-Radius Topology</h3>
+          <p class="panel-note">Visualizes agents, delegation arrows, cycles (dashed), and live simulated attack propagation.</p>
           <div id="graph-wrap" class="graph-wrap"></div>
 
           <h3 class="panel-subheading spaced-top">Exploit Attack Paths</h3>

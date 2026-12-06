@@ -1,10 +1,17 @@
 import { audit } from '/src/engine.js';
+import { analyzeCapabilities } from '/src/capabilities.js';
 import { compareReports } from '/src/diff.js';
 import { toMarkdown, toSarif } from '/src/format.js';
 import { autoImportPolicy } from '/src/importers.js';
 import { RULE_METADATA } from '/src/rules.js';
 import { CAPABILITIES, KNOWN_SCOPES, SCOPE_CATALOG, isHighImpactScope } from '/src/scopes.js';
 import { applySingleFix } from '/src/split.js';
+import {
+  EVERYDAY_RULE_LABELS,
+  buildPlainLanguageStory,
+  computeTrustGrade,
+  simulateAttackScenario,
+} from '/src/story.js';
 import { MAX_INPUT_BYTES, ValidationError, validatePolicy } from '/src/validate.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -16,6 +23,8 @@ const baselineFileInput = document.getElementById('baseline-file-input');
 const statusRegion = document.getElementById('status-region');
 const resultsSection = document.getElementById('results-section');
 const summaryCards = document.getElementById('summary-cards');
+const storyboardSection = document.getElementById('storyboard-section');
+const storyboardCards = document.getElementById('storyboard-cards');
 const baselinePanel = document.getElementById('baseline-panel');
 const baselineDeltaBadge = document.getElementById('baseline-delta-badge');
 const baselineSummaryText = document.getElementById('baseline-summary-text');
@@ -35,14 +44,27 @@ const suggestedModeNote = document.getElementById('suggested-mode-note');
 const splitNotesList = document.getElementById('split-notes-list');
 const rulesRefTable = document.getElementById('rules-ref-table');
 const scopesRefTable = document.getElementById('scopes-ref-table');
+const taskWizardForm = document.getElementById('task-wizard-form');
+const wizardDetails = document.getElementById('wizard-details');
 const builderForm = document.getElementById('agent-builder-form');
 const builderScopesGrid = document.getElementById('builder-scopes-grid');
 const builderDetails = document.getElementById('agent-builder-details');
 
+const audienceEverydayBtn = document.getElementById('audience-everyday');
+const audienceEngineerBtn = document.getElementById('audience-engineer');
 const importBtn = document.getElementById('import-btn');
 const formatBtn = document.getElementById('format-btn');
 const shareBtn = document.getElementById('share-btn');
 const auditBtn = document.getElementById('audit-btn');
+const quickSimBtn = document.getElementById('quick-sim-btn');
+const simTriggerSelect = document.getElementById('sim-trigger');
+const simRunBtn = document.getElementById('sim-run-btn');
+const simStepBtn = document.getElementById('sim-step-btn');
+const simResetBtn = document.getElementById('sim-reset-btn');
+const simOutput = document.getElementById('sim-output');
+const simVerdict = document.getElementById('sim-verdict');
+const simStepsList = document.getElementById('sim-steps-list');
+const simFixSplitBtn = document.getElementById('sim-fix-split-btn');
 const setBaselineBtn = document.getElementById('set-baseline');
 const importBaselineBtn = document.getElementById('import-baseline');
 const clearBaselineBtn = document.getElementById('clear-baseline');
@@ -62,10 +84,15 @@ const filterButtons = Array.from(document.querySelectorAll('.btn-filter[data-sev
 
 let lastReport = null;
 let lastValidatedPolicy = null;
+let lastCapMap = null;
 let baselineReport = null;
+let activeAudienceMode = 'everyday';
 let activeSeverityFilter = 'all';
 let activeSearchQuery = '';
 let activeRecommendMode = 'hardened';
+let activeSimulation = null;
+let simStepIndex = 0;
+let simTimer = null;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -110,6 +137,11 @@ function makeSeverityTag(severity) {
   return el('span', `sev-tag sev-${severity}`, severity.toUpperCase());
 }
 
+function makeGradeBadge(score, rating) {
+  const { grade } = computeTrustGrade(score);
+  return el('span', `grade-badge sev-${rating}`, grade);
+}
+
 function makeRiskMeter(score, rating, extraClass = '') {
   const meter = document.createElement('progress');
   meter.max = 100;
@@ -152,9 +184,12 @@ function decodeBase64Url(token) {
 function initBuilderScopes() {
   clearNode(builderScopesGrid);
   for (const scope of KNOWN_SCOPES) {
+    const safeId = `builder-scope-${scope.replace(/[^a-z0-9]/gi, '-')}`;
     const label = el('label', 'check-row');
+    label.htmlFor = safeId;
     const cb = document.createElement('input');
     cb.type = 'checkbox';
+    cb.id = safeId;
     cb.value = scope;
     cb.name = 'builder-scope';
     label.appendChild(cb);
@@ -167,7 +202,7 @@ function initReferenceTables() {
   clearNode(rulesRefTable);
   const rHead = document.createElement('thead');
   const rRow = document.createElement('tr');
-  for (const col of ['Rule ID', 'Name', 'Severity', 'Trigger Condition']) {
+  for (const col of ['Rule ID', 'Everyday Name', 'Severity', 'Trigger Condition']) {
     const th = el('th', '', col);
     th.scope = 'col';
     rRow.appendChild(th);
@@ -178,8 +213,9 @@ function initReferenceTables() {
   const rBody = document.createElement('tbody');
   for (const rule of RULE_METADATA) {
     const tr = document.createElement('tr');
+    const friendly = EVERYDAY_RULE_LABELS[rule.id]?.friendlyName || rule.title;
     tr.appendChild(el('td', 'finding-code', rule.id));
-    tr.appendChild(el('td', '', rule.title));
+    tr.appendChild(el('td', '', friendly));
     tr.appendChild(el('td', '', rule.severity));
     tr.appendChild(el('td', '', rule.condition));
     rBody.appendChild(tr);
@@ -213,33 +249,46 @@ function initReferenceTables() {
 function renderSummary(report) {
   clearNode(summaryCards);
   const { summary, owner } = report;
+  const currentGrade = computeTrustGrade(summary.overall_score);
+  const splitGrade = computeTrustGrade(summary.split_score);
 
   const items = [
     {
-      label: 'Current risk',
-      value: `${summary.overall_score} / 100 `,
-      badge: summary.rating,
+      label: activeAudienceMode === 'everyday' ? 'Safety Grade' : 'Current risk',
+      value:
+        activeAudienceMode === 'everyday'
+          ? `${currentGrade.label} `
+          : `${summary.overall_score} / 100 `,
+      badge: activeAudienceMode === 'everyday' ? null : summary.rating,
+      grade: activeAudienceMode === 'everyday' ? { score: summary.overall_score, rating: summary.rating } : null,
       meter: { score: summary.overall_score, rating: summary.rating },
-      sub: `Owner: ${owner}`,
+      sub:
+        activeAudienceMode === 'everyday'
+          ? `Risk score: ${summary.overall_score}/100 · ${owner}`
+          : `Owner: ${owner}`,
     },
     {
-      label: 'After hardening',
+      label: 'With guardrails',
       value: `${summary.projected_score} / 100 `,
       badge: summary.projected_rating,
       meter: { score: summary.projected_score, rating: summary.projected_rating },
       sub: `${summary.overall_score - summary.projected_score} pt reduction`,
     },
     {
-      label: 'After role split',
-      value: `${summary.split_score} / 100 `,
-      badge: summary.split_rating,
+      label: 'With role split',
+      value:
+        activeAudienceMode === 'everyday'
+          ? `${splitGrade.label} `
+          : `${summary.split_score} / 100 `,
+      badge: activeAudienceMode === 'everyday' ? null : summary.split_rating,
+      grade: activeAudienceMode === 'everyday' ? { score: summary.split_score, rating: summary.split_rating } : null,
       meter: { score: summary.split_score, rating: summary.split_rating },
-      sub: `${summary.overall_score - summary.split_score} pt reduction`,
+      sub: `Risk score: ${summary.split_score}/100`,
     },
     {
-      label: 'Agents & findings',
-      value: `${summary.agents} agents`,
-      sub: `${summary.findings} total (${summary.counts.critical}C / ${summary.counts.high}H / ${summary.counts.medium}M / ${summary.counts.low}L)`,
+      label: activeAudienceMode === 'everyday' ? 'Helpers & checks' : 'Agents & findings',
+      value: `${summary.agents} ${activeAudienceMode === 'everyday' ? 'helpers' : 'agents'}`,
+      sub: `${summary.findings} issue${summary.findings === 1 ? '' : 's'} (${summary.counts.critical}C / ${summary.counts.high}H / ${summary.counts.medium}M / ${summary.counts.low}L)`,
     },
   ];
 
@@ -247,6 +296,9 @@ function renderSummary(report) {
     const group = el('div', 'summary-item');
     group.appendChild(el('dt', '', item.label));
     const dd = el('dd', '', item.value);
+    if (item.grade) {
+      dd.appendChild(makeGradeBadge(item.grade.score, item.grade.rating));
+    }
     if (item.badge) {
       dd.appendChild(makeSeverityTag(item.badge));
     }
@@ -256,6 +308,20 @@ function renderSummary(report) {
     dd.appendChild(el('span', 'summary-sub', item.sub));
     group.appendChild(dd);
     summaryCards.appendChild(group);
+  }
+}
+
+function renderStoryboard(report) {
+  clearNode(storyboardCards);
+  const stories = buildPlainLanguageStory(report);
+  storyboardSection.hidden = stories.length === 0;
+
+  for (const story of stories) {
+    const card = el('article', `story-card sev-${story.severity}`);
+    card.appendChild(el('h4', 'story-title', story.title));
+    card.appendChild(el('p', 'story-text', story.scenario));
+    card.appendChild(el('p', 'story-outcome', story.outcome));
+    storyboardCards.appendChild(card);
   }
 }
 
@@ -297,16 +363,16 @@ function formatControlsLine(controls) {
   if (!controls) return '';
   const approval =
     controls.requires_approval === true
-      ? 'all scopes'
+      ? 'all actions'
       : Array.isArray(controls.requires_approval) && controls.requires_approval.length > 0
         ? controls.requires_approval.join(', ')
         : 'none';
-  const spend = controls.spend_limit_per_day === null ? 'uncapped' : `${controls.spend_limit_per_day}/day`;
-  const expiry = controls.scope_expiry_days === null ? 'never' : `${controls.scope_expiry_days}d`;
+  const spend = controls.spend_limit_per_day === null ? 'unlimited' : `${controls.spend_limit_per_day}/day`;
+  const expiry = controls.scope_expiry_days === null ? 'never expires' : `${controls.scope_expiry_days}d`;
   const retention = controls.data_retention_days === null ? 'unspecified' : `${controls.data_retention_days}d`;
   return (
-    `Controls — Approval: ${approval} · Spend limit: ${spend} · ` +
-    `Expiry: ${expiry} · Audit log: ${controls.audit_log ? 'on' : 'off'} · ` +
+    `Guardrails — Approval: ${approval} · Spend cap: ${spend} · ` +
+    `Expiry: ${expiry} · Activity log: ${controls.audit_log ? 'on' : 'off'} · ` +
     `Retention: ${retention} · 3rd-party sharing: ${controls.third_party_sharing ? 'yes' : 'no'}`
   );
 }
@@ -317,9 +383,11 @@ function matchesFindingFilter(agentName, finding) {
   }
   if (!activeSearchQuery) return true;
   const q = activeSearchQuery;
+  const friendly = EVERYDAY_RULE_LABELS[finding.id]?.friendlyName.toLowerCase() || '';
   return (
     agentName.toLowerCase().includes(q) ||
     finding.id.toLowerCase().includes(q) ||
+    friendly.includes(q) ||
     finding.title.toLowerCase().includes(q) ||
     finding.scopes.some((s) => s.toLowerCase().includes(q))
   );
@@ -356,7 +424,11 @@ function renderAgents(report) {
     headLeft.appendChild(el('h3', 'agent-name', `${agent.name} — ${agent.score}/100`));
     headLeft.appendChild(makeRiskMeter(agent.score, agent.rating, 'agent-meter'));
     head.appendChild(headLeft);
-    head.appendChild(makeSeverityTag(agent.rating));
+    head.appendChild(
+      activeAudienceMode === 'everyday'
+        ? makeGradeBadge(agent.score, agent.rating)
+        : makeSeverityTag(agent.rating)
+    );
     row.appendChild(head);
 
     if (agent.controls) {
@@ -377,7 +449,7 @@ function renderAgents(report) {
 
     if (filteredFindings.length === 0) {
       row.appendChild(
-        el('p', 'finding-text', isFiltered ? 'No findings match the current filter.' : 'No findings.')
+        el('p', 'finding-text', isFiltered ? 'No findings match the current filter.' : 'No issues found.')
       );
     } else {
       const list = el('ul', 'findings-table');
@@ -386,8 +458,14 @@ function renderAgents(report) {
         const headRow = el('div', 'finding-head-row');
         const titleLine = el('div', 'finding-title-line');
         titleLine.appendChild(makeSeverityTag(f.severity));
-        titleLine.appendChild(el('span', 'finding-code', f.id));
-        titleLine.appendChild(el('strong', '', f.title));
+        const friendly = EVERYDAY_RULE_LABELS[f.id];
+        if (activeAudienceMode === 'everyday' && friendly) {
+          titleLine.appendChild(el('strong', '', friendly.friendlyName));
+          titleLine.appendChild(el('span', 'finding-code', `(${f.id})`));
+        } else {
+          titleLine.appendChild(el('span', 'finding-code', f.id));
+          titleLine.appendChild(el('strong', '', f.title));
+        }
         headRow.appendChild(titleLine);
 
         const fixBtn = el('button', 'btn btn-quiet btn-compact', 'Apply fix');
@@ -397,10 +475,16 @@ function renderAgents(report) {
         headRow.appendChild(fixBtn);
 
         li.appendChild(headRow);
-        li.appendChild(el('p', 'finding-text', f.detail));
+        li.appendChild(
+          el(
+            'p',
+            'finding-text',
+            activeAudienceMode === 'everyday' && friendly ? `${friendly.analogy} ${f.detail}` : f.detail
+          )
+        );
         li.appendChild(el('p', 'finding-meta', `Fix: ${f.fix}`));
         if (f.scopes.length > 0) {
-          li.appendChild(el('p', 'finding-meta', `Scopes: ${f.scopes.join(', ')}`));
+          li.appendChild(el('p', 'finding-meta', `Permissions: ${f.scopes.join(', ')}`));
         }
         list.appendChild(li);
       }
@@ -411,8 +495,32 @@ function renderAgents(report) {
   }
 
   if (visibleCount === 0) {
-    agentsContainer.appendChild(el('p', 'panel-note', 'No agents or findings match the current filter.'));
+    agentsContainer.appendChild(el('p', 'panel-note', 'No helpers or issues match the current filter.'));
   }
+}
+
+function getActiveSimulationHighlights() {
+  if (!activeSimulation || simStepIndex <= 0) {
+    return { hitNodes: new Set(), blockedNodes: new Set(), activeEdges: new Set() };
+  }
+  const visibleSteps = activeSimulation.steps.slice(0, simStepIndex);
+  const hitNodes = new Set();
+  const blockedNodes = new Set();
+  const activeEdges = new Set();
+
+  for (const step of visibleSteps) {
+    if (step.status === 'blocked') {
+      if (step.actor !== 'Boundary Check') blockedNodes.add(step.actor);
+    } else {
+      hitNodes.add(step.actor);
+    }
+  }
+
+  for (let i = 0; i < Math.min(simStepIndex - 1, activeSimulation.compromisedEdges.length); i += 1) {
+    activeEdges.add(activeSimulation.compromisedEdges[i]);
+  }
+
+  return { hitNodes, blockedNodes, activeEdges };
 }
 
 function renderTopologySvg(report) {
@@ -429,6 +537,8 @@ function renderTopologySvg(report) {
       attackEdgeKeys.add(`${ap.nodes[i]}->${ap.nodes[i + 1]}`);
     }
   }
+
+  const simHighlights = getActiveSimulationHighlights();
 
   const cols = Math.min(3, agents.length);
   const nodeW = 190;
@@ -494,7 +604,6 @@ function renderTopologySvg(report) {
     const ux = dx / dist;
     const uy = dy / dist;
 
-    // Curve slightly so bidirectional edges stay distinguishable
     const mx = (fromPos.cx + toPos.cx) / 2 - uy * 18;
     const my = (fromPos.cy + toPos.cy) / 2 + ux * 18;
     const x1 = fromPos.cx + ux * (nodeW * 0.42);
@@ -502,11 +611,14 @@ function renderTopologySvg(report) {
     const x2 = toPos.cx - ux * (nodeW * 0.45);
     const y2 = toPos.cy - uy * (nodeH * 0.52);
 
-    const isAttack = attackEdgeKeys.has(`${edge.from}->${edge.to}`);
+    const edgeKey = `${edge.from}->${edge.to}`;
+    const isSim = simHighlights.activeEdges.has(edgeKey);
+    const isAttack = attackEdgeKeys.has(edgeKey);
     const edgeClass = [
       'svg-edge',
       isAttack ? 'svg-edge-attack' : '',
       edge.cycle ? 'svg-edge-cycle' : '',
+      isSim ? 'svg-edge-sim' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -515,7 +627,7 @@ function renderTopologySvg(report) {
       svgEl('path', {
         d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`,
         class: edgeClass,
-        'marker-end': isAttack ? 'url(#arrow-attack)' : 'url(#arrow-std)',
+        'marker-end': isAttack || isSim ? 'url(#arrow-attack)' : 'url(#arrow-std)',
       })
     );
   }
@@ -523,6 +635,13 @@ function renderTopologySvg(report) {
   for (const agent of agents) {
     const pos = positions.get(agent.name);
     const g = svgEl('g');
+    let nodeClass = `svg-node-box svg-node-${agent.rating}`;
+    if (simHighlights.blockedNodes.has(agent.name)) {
+      nodeClass = 'svg-node-box svg-node-sim-blocked';
+    } else if (simHighlights.hitNodes.has(agent.name)) {
+      nodeClass = 'svg-node-box svg-node-sim-hit';
+    }
+
     g.appendChild(
       svgEl('rect', {
         x: pos.x,
@@ -530,7 +649,7 @@ function renderTopologySvg(report) {
         width: nodeW,
         height: nodeH,
         rx: 4,
-        class: `svg-node-box svg-node-${agent.rating}`,
+        class: nodeClass,
       })
     );
     const shortName = agent.name.length > 22 ? `${agent.name.slice(0, 20)}..` : agent.name;
@@ -546,6 +665,96 @@ function renderTopologySvg(report) {
   }
 
   graphWrap.appendChild(svg);
+}
+
+function renderSimulationState() {
+  if (!activeSimulation) {
+    simOutput.hidden = true;
+    clearNode(simStepsList);
+    simFixSplitBtn.hidden = true;
+    return;
+  }
+
+  simOutput.hidden = false;
+  clearNode(simStepsList);
+  const visibleSteps = activeSimulation.steps.slice(0, simStepIndex);
+  const isFinished = simStepIndex >= activeSimulation.steps.length;
+
+  if (!isFinished) {
+    simVerdict.textContent = `Replaying ${activeSimulation.triggerLabel} (step ${simStepIndex}/${activeSimulation.steps.length})...`;
+    simVerdict.className = '';
+    simFixSplitBtn.hidden = true;
+  } else if (activeSimulation.blocked) {
+    simVerdict.textContent = `BLOCKED: ${activeSimulation.triggerLabel} could not trigger unconfirmed actions.`;
+    simVerdict.className = 'sim-step-blocked';
+    simFixSplitBtn.hidden = true;
+  } else {
+    simVerdict.textContent = `COMPROMISED: ${activeSimulation.triggerLabel} reached an unconfirmed action!`;
+    simVerdict.className = 'sim-step-impact';
+    simFixSplitBtn.hidden = false;
+  }
+
+  for (const step of visibleSteps) {
+    const li = el(
+      'li',
+      step.status === 'blocked' ? 'sim-step-blocked' : step.status === 'impact' ? 'sim-step-impact' : ''
+    );
+    li.textContent = `${step.headline} — ${step.explanation}`;
+    simStepsList.appendChild(li);
+  }
+
+  if (lastReport) {
+    renderTopologySvg(lastReport);
+  }
+}
+
+function stopSimulationTimer() {
+  if (simTimer !== null) {
+    clearTimeout(simTimer);
+    simTimer = null;
+  }
+}
+
+function startAttackSimulation(autoAdvance = true) {
+  if (!lastValidatedPolicy || !lastReport || !lastCapMap) return;
+  stopSimulationTimer();
+  activeSimulation = simulateAttackScenario(
+    lastValidatedPolicy,
+    lastReport,
+    simTriggerSelect.value,
+    lastCapMap
+  );
+
+  const reducedMotion =
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (!autoAdvance) {
+    simStepIndex = 1;
+    renderSimulationState();
+    return;
+  }
+
+  if (reducedMotion) {
+    simStepIndex = activeSimulation.steps.length;
+    renderSimulationState();
+    setStatus(simVerdict.textContent);
+    return;
+  }
+
+  simStepIndex = 1;
+  renderSimulationState();
+
+  const advance = () => {
+    if (!activeSimulation || simStepIndex >= activeSimulation.steps.length) {
+      simTimer = null;
+      if (activeSimulation) setStatus(simVerdict.textContent);
+      return;
+    }
+    simStepIndex += 1;
+    renderSimulationState();
+    simTimer = setTimeout(advance, 700);
+  };
+  simTimer = setTimeout(advance, 700);
 }
 
 function renderAttackPaths(report) {
@@ -761,13 +970,32 @@ function renderDiffAndChecklist(report) {
   }
 }
 
+function rerenderAllViews() {
+  if (!lastReport) return;
+  renderSummary(lastReport);
+  renderStoryboard(lastReport);
+  renderBaselineComparison(lastReport);
+  renderAgents(lastReport);
+  renderTopologySvg(lastReport);
+  renderAttackPaths(lastReport);
+  renderMatrixAndDelegation(lastReport);
+  renderDiffAndChecklist(lastReport);
+  renderRecommendedPolicyView(lastReport);
+  renderSimulationState();
+}
+
 function runAudit(statusPrefix = '') {
+  stopSimulationTimer();
+  activeSimulation = null;
+  simStepIndex = 0;
+
   const raw = policyInput.value.trim();
   if (!raw) {
     resultsSection.hidden = true;
     lastReport = null;
     lastValidatedPolicy = null;
-    setStatus('Enter a policy JSON configuration or select an example before auditing.', true);
+    lastCapMap = null;
+    setStatus('Enter a policy JSON configuration or use the Quick Task Wizard.', true);
     return;
   }
 
@@ -781,26 +1009,22 @@ function runAudit(statusPrefix = '') {
     const report = audit(normalized);
     lastReport = report;
     lastValidatedPolicy = normalized;
-    renderSummary(report);
-    renderBaselineComparison(report);
-    renderAgents(report);
-    renderTopologySvg(report);
-    renderAttackPaths(report);
-    renderMatrixAndDelegation(report);
-    renderDiffAndChecklist(report);
-    renderRecommendedPolicyView(report);
+    lastCapMap = analyzeCapabilities(normalized);
+    rerenderAllViews();
     resultsSection.hidden = false;
 
+    const grade = computeTrustGrade(report.summary.overall_score).grade;
     const importNote = imported.notes.length > 0 ? `${imported.notes.join(' ')} ` : '';
     setStatus(
       `${statusPrefix ? `${statusPrefix} ` : ''}${importNote}` +
-        `Audit complete: ${report.summary.overall_score}/100 (${report.summary.rating.toUpperCase()}), ` +
+        `Audit complete: Grade ${grade} (${report.summary.overall_score}/100 ${report.summary.rating.toUpperCase()}), ` +
         `hardened ${report.summary.projected_score}/100, role-split ${report.summary.split_score}/100.`
     );
   } catch (err) {
     resultsSection.hidden = true;
     lastReport = null;
     lastValidatedPolicy = null;
+    lastCapMap = null;
     if (err instanceof ValidationError) {
       setStatus(err.message, true);
     } else {
@@ -840,12 +1064,132 @@ themeToggleBtn.addEventListener('click', () => {
   applyTheme(!isDark);
 });
 
+audienceEverydayBtn.addEventListener('click', () => {
+  activeAudienceMode = 'everyday';
+  audienceEverydayBtn.setAttribute('aria-pressed', 'true');
+  audienceEngineerBtn.setAttribute('aria-pressed', 'false');
+  rerenderAllViews();
+});
+
+audienceEngineerBtn.addEventListener('click', () => {
+  activeAudienceMode = 'engineer';
+  audienceEverydayBtn.setAttribute('aria-pressed', 'false');
+  audienceEngineerBtn.setAttribute('aria-pressed', 'true');
+  rerenderAllViews();
+});
+
 presetSelect.addEventListener('change', () => {
   const option = presetSelect.options[presetSelect.selectedIndex];
   loadExample(presetSelect.value, option ? option.textContent : 'preset');
 });
 
 auditBtn.addEventListener('click', () => runAudit());
+
+quickSimBtn.addEventListener('click', () => {
+  activateTab(tabButtons[1]);
+  startAttackSimulation(true);
+});
+
+simRunBtn.addEventListener('click', () => startAttackSimulation(true));
+
+simStepBtn.addEventListener('click', () => {
+  stopSimulationTimer();
+  if (!activeSimulation) {
+    startAttackSimulation(false);
+    return;
+  }
+  if (simStepIndex < activeSimulation.steps.length) {
+    simStepIndex += 1;
+    renderSimulationState();
+  }
+});
+
+simResetBtn.addEventListener('click', () => {
+  stopSimulationTimer();
+  activeSimulation = null;
+  simStepIndex = 0;
+  renderSimulationState();
+  if (lastReport) renderTopologySvg(lastReport);
+});
+
+simFixSplitBtn.addEventListener('click', () => {
+  if (!lastReport) return;
+  policyInput.value = JSON.stringify(lastReport.recommendations.split_policy, null, 2);
+  runAudit('Applied Least-Privilege Role Split.');
+  activateTab(tabButtons[1]);
+  startAttackSimulation(true);
+});
+
+taskWizardForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const checked = {
+    emailRead: document.getElementById('wiz-task-email-read').checked,
+    emailSend: document.getElementById('wiz-task-email-send').checked,
+    webBrowse: document.getElementById('wiz-task-web-browse').checked,
+    files: document.getElementById('wiz-task-files').checked,
+    money: document.getElementById('wiz-task-money').checked,
+    health: document.getElementById('wiz-task-health').checked,
+    home: document.getElementById('wiz-task-home').checked,
+    code: document.getElementById('wiz-task-code').checked,
+  };
+
+  const allScopes = [];
+  if (checked.emailRead) allScopes.push('email.read');
+  if (checked.emailSend) allScopes.push('email.send');
+  if (checked.webBrowse) allScopes.push('web.browse');
+  if (checked.files) allScopes.push('files.read', 'files.write', 'files.delete');
+  if (checked.money) allScopes.push('banking.read', 'payments.send');
+  if (checked.health) allScopes.push('health.read');
+  if (checked.home) allScopes.push('smarthome.control');
+  if (checked.code) allScopes.push('code.execute', 'shell.execute');
+
+  if (allScopes.length === 0) {
+    setStatus('Pick at least one task in the Quick Task Wizard.', true);
+    return;
+  }
+
+  const teamStyle = document.getElementById('wiz-team-style').value;
+  const guardApproval = document.getElementById('wiz-guard-approval').checked;
+  const guardSpend = document.getElementById('wiz-guard-spend').checked;
+  const guardExpiry = document.getElementById('wiz-guard-expiry').checked;
+  const guardAudit = document.getElementById('wiz-guard-audit').checked;
+
+  const makeAgent = (name, scopes, delegatesTo = []) => {
+    const hi = scopes.filter(isHighImpactScope);
+    const hasMoney = scopes.some((s) => s === 'payments.send' || s === 'banking.transfer');
+    return {
+      name,
+      scopes,
+      requires_approval: guardApproval && hi.length > 0 ? hi : false,
+      spend_limit_per_day: hasMoney && guardSpend ? 50 : null,
+      scope_expiry_days: guardExpiry ? 30 : null,
+      audit_log: guardAudit,
+      third_party_sharing: false,
+      data_retention_days: 30,
+      delegates_to: delegatesTo,
+    };
+  };
+
+  let agents;
+  if (teamStyle === 'all-in-one') {
+    agents = [makeAgent('all-in-one-assistant', allScopes)];
+  } else {
+    const readerScopes = allScopes.filter((s) => !isHighImpactScope(s));
+    const actionScopes = allScopes.filter(isHighImpactScope);
+    if (readerScopes.length > 0 && actionScopes.length > 0) {
+      agents = [
+        makeAgent('reader-helper', readerScopes, teamStyle === 'connected' ? ['action-helper'] : []),
+        makeAgent('action-helper', actionScopes),
+      ];
+    } else {
+      agents = [makeAgent('my-ai-helper', allScopes)];
+    }
+  }
+
+  policyInput.value = JSON.stringify({ owner: 'My AI Team', agents }, null, 2);
+  wizardDetails.open = false;
+  runAudit('Built custom AI team from Task Wizard.');
+});
 
 importBtn.addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', async () => {
