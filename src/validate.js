@@ -112,6 +112,10 @@ function validateRequiresApproval(value, path, errors) {
   return false;
 }
 
+function estimateStringBytes(str, maxBytes) {
+  return str.length * 3 <= maxBytes ? str.length : UTF8_ENCODER.encode(str).length;
+}
+
 /**
  * Fast recursive UTF-8 JSON size estimator that avoids allocating a full JSON string
  * for objects within MAX_INPUT_BYTES and detects circular references cleanly.
@@ -124,10 +128,7 @@ function estimateJsonBytes(value, maxBytes, seen = new Set()) {
   if (value === null || value === undefined) return 4;
   if (typeof value === 'boolean') return value ? 4 : 5;
   if (typeof value === 'number') return Number.isFinite(value) ? String(value).length : 4;
-  if (typeof value === 'string') {
-    const quick = value.length + 2;
-    return value.length * 3 <= maxBytes ? quick : UTF8_ENCODER.encode(value).length + 2;
-  }
+  if (typeof value === 'string') return estimateStringBytes(value, maxBytes) + 2;
   if (typeof value !== 'object') return 4;
   if (seen.has(value)) throw new TypeError('Converting circular structure to JSON');
   seen.add(value);
@@ -146,7 +147,7 @@ function estimateJsonBytes(value, maxBytes, seen = new Set()) {
     for (const key of Object.keys(value)) {
       const val = value[key];
       if (val === undefined) continue;
-      total += (first ? 0 : 1) + key.length + 3 + estimateJsonBytes(val, maxBytes, seen);
+      total += (first ? 0 : 1) + estimateStringBytes(key, maxBytes) + 3 + estimateJsonBytes(val, maxBytes, seen);
       first = false;
       if (total > maxBytes) {
         seen.delete(value);
@@ -204,7 +205,7 @@ export function parseBoundedJson(raw) {
 }
 
 function validateBoundedName(raw, path, errors, required) {
-  if (raw === undefined || (!required && raw === null)) return null;
+  if (!required && (raw === undefined || raw === null)) return null;
   if (typeof raw !== 'string') {
     errors.push({ path, message: required ? 'is required and must be a string' : 'must be a string' });
     return null;
@@ -229,9 +230,7 @@ function normalizeAgentEntry(rawAgent, index, seenNames, errors) {
   const agentPath = `agents[${index}]`;
   let canonicalName = '';
   const validName = validateBoundedName(own(rawAgent, 'name'), `${agentPath}.name`, errors, true);
-  if (validName === null && own(rawAgent, 'name') === undefined) {
-    errors.push({ path: `${agentPath}.name`, message: 'is required and must be a string' });
-  } else if (validName !== null) {
+  if (validName !== null) {
     const lower = validName.toLowerCase();
     if (seenNames.has(lower)) {
       errors.push({

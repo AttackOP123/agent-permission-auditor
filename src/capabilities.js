@@ -134,6 +134,113 @@ function finalizeCapMap(capMap) {
   return finalized;
 }
 
+function computeEffectiveContext(agent, agentByName, ownByName) {
+  const own = ownByName.get(agent.name);
+  const effectiveMap = new Map();
+
+  for (const [cap, entry] of own.capMap.entries()) {
+    effectiveMap.set(cap, {
+      capability: cap,
+      ungated: entry.ungated,
+      scopes: new Set(entry.scopes),
+      ungatedScopes: new Set(entry.ungatedScopes),
+      own: true,
+      delegated: false,
+      firstHops: new Set(),
+      sources: new Set([agent.name]),
+    });
+  }
+
+  // Single O(V + E) BFS records transitive capabilities, first hops, and shortest cycle
+  const visited = new Set([agent.name]);
+  const parentMap = new Map();
+  const queue = [];
+  let cycle = null;
+
+  for (const hop of agent.delegates_to) {
+    if (hop === agent.name) {
+      cycle = [agent.name, agent.name];
+      continue;
+    }
+    if (!visited.has(hop)) {
+      visited.add(hop);
+      parentMap.set(hop, agent.name);
+      queue.push({ targetName: hop, firstHop: hop });
+    }
+  }
+
+  let head = 0;
+  while (head < queue.length) {
+    const { targetName, firstHop } = queue[head];
+    head += 1;
+    const targetAgent = agentByName.get(targetName);
+    const targetOwn = ownByName.get(targetName);
+    if (!targetAgent || !targetOwn) continue;
+
+    for (const [cap, entry] of targetOwn.capMap.entries()) {
+      let eff = effectiveMap.get(cap);
+      if (!eff) {
+        eff = {
+          capability: cap,
+          ungated: entry.ungated,
+          scopes: new Set(),
+          ungatedScopes: new Set(),
+          own: false,
+          delegated: true,
+          firstHops: new Set([firstHop]),
+          sources: new Set([targetName]),
+        };
+        effectiveMap.set(cap, eff);
+      } else {
+        eff.delegated = true;
+        eff.firstHops.add(firstHop);
+        eff.sources.add(targetName);
+        if (entry.ungated) eff.ungated = true;
+      }
+      for (const s of entry.scopes) eff.scopes.add(s);
+      for (const s of entry.ungatedScopes) eff.ungatedScopes.add(s);
+    }
+
+    for (const next of targetAgent.delegates_to) {
+      if (next === agent.name && cycle === null) {
+        cycle = reconstructPath(parentMap, agent.name, targetName, agent.name);
+      } else if (!visited.has(next)) {
+        visited.add(next);
+        parentMap.set(next, targetName);
+        queue.push({ targetName: next, firstHop });
+      }
+    }
+  }
+
+  const finalizedOwnMap = finalizeCapMap(own.capMap);
+  const finalizedEffectiveMap = new Map();
+  for (const [cap, entry] of effectiveMap.entries()) {
+    finalizedEffectiveMap.set(cap, {
+      capability: entry.capability,
+      ungated: entry.ungated,
+      own: entry.own,
+      delegated: entry.delegated,
+      firstHops: Array.from(entry.firstHops),
+      sources: Array.from(entry.sources),
+      scopes: Array.from(entry.scopes),
+      ungatedScopes: Array.from(entry.ungatedScopes),
+    });
+  }
+
+  return {
+    agent,
+    expandedScopes: own.expandedScopes,
+    wildcardScopes: own.wildcardScopes,
+    unknownScopes: own.unknownScopes,
+    scopeGating: own.scopeGating,
+    ownCapabilities: serializeCapMap(finalizedOwnMap),
+    ownMap: finalizedOwnMap,
+    effectiveCapabilities: Array.from(finalizedEffectiveMap.values()),
+    effectiveMap: finalizedEffectiveMap,
+    cycle,
+  };
+}
+
 /**
  * Computes own capabilities, transitive effective capabilities (with first-hop tracking),
  * and delegation cycles for every agent in a validated policy.
@@ -150,117 +257,8 @@ export function analyzeCapabilities(policy) {
   }
 
   const results = new Map();
-
   for (const agent of policy.agents) {
-    const own = ownByName.get(agent.name);
-    const effectiveMap = new Map();
-
-    // Seed effective capabilities with own capabilities
-    for (const [cap, entry] of own.capMap.entries()) {
-      effectiveMap.set(cap, {
-        capability: cap,
-        ungated: entry.ungated,
-        scopes: new Set(entry.scopes),
-        ungatedScopes: new Set(entry.ungatedScopes),
-        own: true,
-        delegated: false,
-        firstHops: new Set(),
-        sources: new Set([agent.name]),
-      });
-    }
-
-    // Single O(V + E) BFS records transitive capabilities, first hops, and shortest cycle
-    const visited = new Set([agent.name]);
-    const parentMap = new Map();
-    const queue = [];
-    let cycle = null;
-
-    for (const hop of agent.delegates_to) {
-      if (hop === agent.name) {
-        cycle = [agent.name, agent.name];
-        continue;
-      }
-      if (!visited.has(hop)) {
-        visited.add(hop);
-        parentMap.set(hop, agent.name);
-        queue.push({ targetName: hop, firstHop: hop });
-      }
-    }
-
-    let head = 0;
-    while (head < queue.length) {
-      const { targetName, firstHop } = queue[head];
-      head += 1;
-      const targetAgent = agentByName.get(targetName);
-      const targetOwn = ownByName.get(targetName);
-      if (!targetAgent || !targetOwn) continue;
-
-      for (const [cap, entry] of targetOwn.capMap.entries()) {
-        if (!effectiveMap.has(cap)) {
-          effectiveMap.set(cap, {
-            capability: cap,
-            ungated: entry.ungated,
-            scopes: new Set(),
-            ungatedScopes: new Set(),
-            own: false,
-            delegated: true,
-            firstHops: new Set([firstHop]),
-            sources: new Set([targetName]),
-          });
-        } else {
-          const eff = effectiveMap.get(cap);
-          eff.delegated = true;
-          eff.firstHops.add(firstHop);
-          eff.sources.add(targetName);
-          if (entry.ungated) {
-            eff.ungated = true;
-          }
-        }
-        const eff = effectiveMap.get(cap);
-        for (const s of entry.scopes) eff.scopes.add(s);
-        for (const s of entry.ungatedScopes) eff.ungatedScopes.add(s);
-      }
-
-      for (const next of targetAgent.delegates_to) {
-        if (next === agent.name && cycle === null) {
-          cycle = reconstructPath(parentMap, agent.name, targetName, agent.name);
-        } else if (!visited.has(next)) {
-          visited.add(next);
-          parentMap.set(next, targetName);
-          queue.push({ targetName: next, firstHop });
-        }
-      }
-    }
-
-    const finalizedOwnMap = finalizeCapMap(own.capMap);
-    const finalizedEffectiveMap = new Map();
-    for (const [cap, entry] of effectiveMap.entries()) {
-      finalizedEffectiveMap.set(cap, {
-        capability: entry.capability,
-        ungated: entry.ungated,
-        own: entry.own,
-        delegated: entry.delegated,
-        firstHops: Array.from(entry.firstHops),
-        sources: Array.from(entry.sources),
-        scopes: Array.from(entry.scopes),
-        ungatedScopes: Array.from(entry.ungatedScopes),
-      });
-    }
-
-    const effectiveList = Array.from(finalizedEffectiveMap.values());
-
-    results.set(agent.name, {
-      agent,
-      expandedScopes: own.expandedScopes,
-      wildcardScopes: own.wildcardScopes,
-      unknownScopes: own.unknownScopes,
-      scopeGating: own.scopeGating,
-      ownCapabilities: serializeCapMap(finalizedOwnMap),
-      ownMap: finalizedOwnMap,
-      effectiveCapabilities: effectiveList,
-      effectiveMap: finalizedEffectiveMap,
-      cycle,
-    });
+    results.set(agent.name, computeEffectiveContext(agent, agentByName, ownByName));
   }
 
   return results;

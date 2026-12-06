@@ -19,6 +19,66 @@ export const SEVERITY_ORDER = Object.freeze({
   minimal: 4,
 });
 
+function hardenAgentPolicy(agent, removedScopes) {
+  const keptScopes = [];
+
+  for (const scope of agent.scopes) {
+    if (isWildcardScope(scope)) {
+      removedScopes.push({ agent: agent.name, scope, reason: 'wildcard scope removed' });
+      continue;
+    }
+    if (!isKnownScope(scope)) {
+      removedScopes.push({ agent: agent.name, scope, reason: 'unknown scope removed' });
+      continue;
+    }
+    keptScopes.push(scope);
+  }
+
+  const keptSet = new Set(keptScopes);
+  let nextApproval;
+  if (agent.requires_approval === true) {
+    nextApproval = true;
+  } else {
+    const approvalSet = new Set();
+    if (Array.isArray(agent.requires_approval)) {
+      for (const item of agent.requires_approval) {
+        if (keptSet.has(item)) approvalSet.add(item);
+      }
+    }
+    for (const scope of keptScopes) {
+      if (isHighImpactScope(scope)) approvalSet.add(scope);
+    }
+    nextApproval = approvalSet.size > 0 ? Array.from(approvalSet) : false;
+  }
+
+  const hasMoney = keptScopes.some((scope) => MONEY_SCOPES.has(scope));
+  let nextSpendLimit = agent.spend_limit_per_day;
+  if (hasMoney && (nextSpendLimit === null || nextSpendLimit > 500)) {
+    nextSpendLimit = 50;
+  }
+
+  const nextExpiry =
+    agent.scope_expiry_days === null || agent.scope_expiry_days > 30 ? 30 : agent.scope_expiry_days;
+
+  let nextRetention = agent.data_retention_days;
+  if (keptScopes.some(isSensitiveScope)) {
+    if (nextRetention === null) nextRetention = 30;
+    else if (nextRetention > 90) nextRetention = 90;
+  }
+
+  return {
+    name: agent.name,
+    scopes: keptScopes,
+    requires_approval: nextApproval,
+    spend_limit_per_day: nextSpendLimit,
+    scope_expiry_days: nextExpiry,
+    audit_log: true,
+    third_party_sharing: agent.third_party_sharing,
+    data_retention_days: nextRetention,
+    delegates_to: [...agent.delegates_to],
+  };
+}
+
 /**
  * Builds a tightened copy of the validated policy without mutating the input.
  * @param {{ owner: string, agents: Array<object> }} policy
@@ -26,86 +86,7 @@ export const SEVERITY_ORDER = Object.freeze({
  */
 export function buildSuggestedPolicy(policy) {
   const removed_scopes = [];
-
-  const suggestedAgents = policy.agents.map((agent) => {
-    const keptScopes = [];
-
-    for (const scope of agent.scopes) {
-      if (isWildcardScope(scope)) {
-        removed_scopes.push({
-          agent: agent.name,
-          scope,
-          reason: 'wildcard scope removed',
-        });
-        continue;
-      }
-      if (!isKnownScope(scope)) {
-        removed_scopes.push({
-          agent: agent.name,
-          scope,
-          reason: 'unknown scope removed',
-        });
-        continue;
-      }
-      keptScopes.push(scope);
-    }
-
-    const keptSet = new Set(keptScopes);
-
-    // Add approval for every remaining high-impact scope
-    let nextApproval;
-    if (agent.requires_approval === true) {
-      nextApproval = true;
-    } else {
-      const approvalSet = new Set();
-      if (Array.isArray(agent.requires_approval)) {
-        for (const item of agent.requires_approval) {
-          if (keptSet.has(item)) {
-            approvalSet.add(item);
-          }
-        }
-      }
-      for (const scope of keptScopes) {
-        if (isHighImpactScope(scope)) {
-          approvalSet.add(scope);
-        }
-      }
-      nextApproval = approvalSet.size > 0 ? Array.from(approvalSet) : false;
-    }
-
-    const hasMoney = keptScopes.some((scope) => MONEY_SCOPES.has(scope));
-    let nextSpendLimit = agent.spend_limit_per_day;
-    if (hasMoney && (nextSpendLimit === null || nextSpendLimit > 500)) {
-      nextSpendLimit = 50;
-    }
-
-    const nextExpiry =
-      agent.scope_expiry_days === null || agent.scope_expiry_days > 30
-        ? 30
-        : agent.scope_expiry_days;
-
-    const isSensitive = keptScopes.some(isSensitiveScope);
-    let nextRetention = agent.data_retention_days;
-    if (isSensitive) {
-      if (nextRetention === null) {
-        nextRetention = 30;
-      } else if (nextRetention > 90) {
-        nextRetention = 90;
-      }
-    }
-
-    return {
-      name: agent.name,
-      scopes: keptScopes,
-      requires_approval: nextApproval,
-      spend_limit_per_day: nextSpendLimit,
-      scope_expiry_days: nextExpiry,
-      audit_log: true,
-      third_party_sharing: agent.third_party_sharing,
-      data_retention_days: nextRetention,
-      delegates_to: [...agent.delegates_to],
-    };
-  });
+  const suggestedAgents = policy.agents.map((agent) => hardenAgentPolicy(agent, removed_scopes));
 
   return {
     suggested_policy: {

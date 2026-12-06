@@ -60,4 +60,23 @@ describe('report formatters', () => {
     assert.ok(sarif.runs[0].tool.driver.rules.length > 0);
     assert.ok(sarif.runs[0].results.some((r) => r.ruleId === 'LETHAL_TRIFECTA' && r.level === 'error'));
   });
+
+  it('formats baseline comparison deltas with resolved and newly added findings', () => {
+    const safer = audit({ agents: [{ name: 'worker', scopes: ['calendar.read'], scope_expiry_days: 30, audit_log: true }] });
+    const risky = audit({ agents: [{ name: 'worker', scopes: ['email.read', 'email.send'] }] });
+    risky.baseline_comparison = {
+      score_before: safer.summary.overall_score,
+      score_after: risky.summary.overall_score,
+      score_delta: risky.summary.overall_score - safer.summary.overall_score,
+      rating_before: safer.summary.rating,
+      rating_after: risky.summary.rating,
+      resolved: [{ agent: 'old', id: 'NO_EXPIRY' }],
+      added: [risky.agents[0].findings[0]],
+      unchanged: [],
+    };
+    const text = toText(risky);
+    assert.match(text, /Baseline Comparison/);
+    assert.match(text, /\[RESOLVED\] old \(NO_EXPIRY\)/);
+    assert.match(text, /\[NEW CRITICAL\]/);
+  });
 });

@@ -178,6 +178,82 @@ const TRIGGER_CONFIG = Object.freeze({
 
 export const SIMULATION_TRIGGERS = TRIGGER_CONFIG;
 
+const SIM_ACTION_ORDER = Object.freeze(['money', 'credentials', 'destructive', 'execute', 'physical']);
+
+function resolveTriggerKey(policy, triggerKey, capByAgent) {
+  if (triggerKey !== 'auto' && Object.hasOwn(TRIGGER_CONFIG, triggerKey)) {
+    return triggerKey;
+  }
+  const order = ['malicious-email', 'malicious-webpage', 'rogue-message'];
+  return (
+    order.find((k) => {
+      const scope = TRIGGER_CONFIG[k].entryScope;
+      return policy.agents.some((a) =>
+        capByAgent?.get(a.name)?.expandedScopes.includes(scope) ?? a.scopes.includes(scope)
+      );
+    }) || 'malicious-email'
+  );
+}
+
+function buildBlockedNoEntryResult(chosenKey, trigger) {
+  return {
+    trigger: chosenKey,
+    triggerLabel: trigger.label,
+    blocked: true,
+    compromisedNodes: [],
+    compromisedEdges: [],
+    steps: [
+      {
+        step: 1,
+        actor: 'Boundary Check',
+        status: 'blocked',
+        headline: `Attack stopped before starting (${trigger.entryScope} not enabled)`,
+        explanation: `No agent in this setup reads "${trigger.entryScope}", so a ${trigger.entryNoun} cannot enter the system.`,
+      },
+    ],
+  };
+}
+
+function buildCompromisedResult(chosenKey, trigger, entry, sinkPath, hitCap, sinkCtx) {
+  const hitScopes = sinkCtx.ownMap.get(hitCap).ungatedScopes;
+  const steps = [
+    {
+      step: 1,
+      actor: entry.name,
+      status: 'entry',
+      headline: `Attacker's ${trigger.entryNoun} enters "${entry.name}"`,
+      explanation: `"${entry.name}" reads untrusted content via ${trigger.entryScope}.`,
+    },
+  ];
+  const edges = [];
+  for (let i = 0; i < sinkPath.length - 1; i += 1) {
+    edges.push(`${sinkPath[i]}->${sinkPath[i + 1]}`);
+    steps.push({
+      step: steps.length + 1,
+      actor: sinkPath[i + 1],
+      status: 'propagated',
+      headline: `"${sinkPath[i]}" delegates task to "${sinkPath[i + 1]}"`,
+      explanation: `The hijacked instruction crosses the delegation bridge (${sinkPath[i]} -> ${sinkPath[i + 1]}).`,
+    });
+  }
+  steps.push({
+    step: steps.length + 1,
+    actor: sinkPath[sinkPath.length - 1],
+    status: 'impact',
+    headline: `Unconfirmed "${hitCap}" action runs (${hitScopes.join(', ')})`,
+    explanation: `Because ${hitScopes.join(', ')} has no human approval gate, the attacker's instruction executes automatically.`,
+  });
+
+  return {
+    trigger: chosenKey,
+    triggerLabel: trigger.label,
+    blocked: false,
+    compromisedNodes: sinkPath,
+    compromisedEdges: edges,
+    steps,
+  };
+}
+
 /**
  * Deterministically simulates a simulated prompt-injection trigger against a validated policy + report.
  * @param {object} policy
@@ -187,46 +263,22 @@ export const SIMULATION_TRIGGERS = TRIGGER_CONFIG;
  * @returns {object}
  */
 export function simulateAttackScenario(policy, report, triggerKey = 'auto', capByAgent) {
-  let chosenKey = triggerKey;
-  if (chosenKey === 'auto' || !Object.hasOwn(TRIGGER_CONFIG, chosenKey)) {
-    const order = ['malicious-email', 'malicious-webpage', 'rogue-message'];
-    chosenKey =
-      order.find((k) => {
-        const scope = TRIGGER_CONFIG[k].entryScope;
-        return policy.agents.some((a) => a.scopes.includes(scope));
-      }) || 'malicious-email';
-  }
-
+  const chosenKey = resolveTriggerKey(policy, triggerKey, capByAgent);
   const trigger = TRIGGER_CONFIG[chosenKey];
-  const entryAgents = policy.agents.filter((a) => a.scopes.includes(trigger.entryScope));
+  const entryAgents = policy.agents.filter((a) =>
+    capByAgent?.get(a.name)?.expandedScopes.includes(trigger.entryScope) ??
+    a.scopes.includes(trigger.entryScope)
+  );
 
   if (entryAgents.length === 0) {
-    return {
-      trigger: chosenKey,
-      triggerLabel: trigger.label,
-      blocked: true,
-      compromisedNodes: [],
-      compromisedEdges: [],
-      steps: [
-        {
-          step: 1,
-          actor: 'Boundary Check',
-          status: 'blocked',
-          headline: `Attack stopped before starting (${trigger.entryScope} not enabled)`,
-          explanation: `No agent in this setup reads "${trigger.entryScope}", so a ${trigger.entryNoun} cannot enter the system.`,
-        },
-      ],
-    };
+    return buildBlockedNoEntryResult(chosenKey, trigger);
   }
 
-  // Prefer highest-impact action sinks (money, credentials, destructive, execute, physical),
-  // falling back to ungated external_comm exfiltration.
-  const actionOrder = ['money', 'credentials', 'destructive', 'execute', 'physical'];
   for (const entry of entryAgents) {
+    let searchOrder = SIM_ACTION_ORDER;
     let sinkPath = findShortestDelegationPath(entry.name, capByAgent, (ctx) =>
-      actionOrder.some((cap) => ctx.ownMap.get(cap)?.ungated)
+      SIM_ACTION_ORDER.some((cap) => ctx.ownMap.get(cap)?.ungated)
     );
-    let searchOrder = actionOrder;
 
     if (!sinkPath) {
       searchOrder = ['external_comm'];
@@ -238,47 +290,10 @@ export function simulateAttackScenario(policy, report, triggerKey = 'auto', capB
     if (sinkPath) {
       const sinkCtx = capByAgent.get(sinkPath[sinkPath.length - 1]);
       const hitCap = searchOrder.find((c) => sinkCtx.ownMap.get(c)?.ungated);
-      const hitScopes = sinkCtx.ownMap.get(hitCap).ungatedScopes;
-      const steps = [
-        {
-          step: 1,
-          actor: entry.name,
-          status: 'entry',
-          headline: `Attacker's ${trigger.entryNoun} enters "${entry.name}"`,
-          explanation: `"${entry.name}" reads untrusted content via ${trigger.entryScope}.`,
-        },
-      ];
-      const edges = [];
-      for (let i = 0; i < sinkPath.length - 1; i += 1) {
-        edges.push(`${sinkPath[i]}->${sinkPath[i + 1]}`);
-        steps.push({
-          step: steps.length + 1,
-          actor: sinkPath[i + 1],
-          status: 'propagated',
-          headline: `"${sinkPath[i]}" delegates task to "${sinkPath[i + 1]}"`,
-          explanation: `The hijacked instruction crosses the delegation bridge (${sinkPath[i]} -> ${sinkPath[i + 1]}).`,
-        });
-      }
-      steps.push({
-        step: steps.length + 1,
-        actor: sinkPath[sinkPath.length - 1],
-        status: 'impact',
-        headline: `Unconfirmed "${hitCap}" action runs (${hitScopes.join(', ')})`,
-        explanation: `Because ${hitScopes.join(', ')} has no human approval gate, the attacker's instruction executes automatically.`,
-      });
-
-      return {
-        trigger: chosenKey,
-        triggerLabel: trigger.label,
-        blocked: false,
-        compromisedNodes: sinkPath,
-        compromisedEdges: edges,
-        steps,
-      };
+      return buildCompromisedResult(chosenKey, trigger, entry, sinkPath, hitCap, sinkCtx);
     }
   }
 
-  // Otherwise entry exists, but all reachable actions/outbound are gated or isolated!
   const firstEntry = entryAgents[0];
   return {
     trigger: chosenKey,

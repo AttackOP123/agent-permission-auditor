@@ -2,6 +2,31 @@
  * Pure text and Markdown report renderers shared by CLI and browser UI.
  */
 
+function formatTextAgent(agent) {
+  const lines = [`Agent: ${agent.name} — ${agent.score}/100 (${agent.rating.toUpperCase()})`];
+  const capNames = agent.effective_capabilities.map(
+    (c) => `${c.capability}${c.ungated ? '[ungated]' : '[gated]'}`
+  );
+  lines.push(`  Effective capabilities: ${capNames.length > 0 ? capNames.join(', ') : 'none'}`);
+
+  if (agent.findings.length === 0) {
+    lines.push('  Findings: none');
+    lines.push('');
+    return lines;
+  }
+
+  for (const f of agent.findings) {
+    lines.push(`  - [${f.severity.toUpperCase()}] ${f.id}: ${f.title}`);
+    lines.push(`    Detail: ${f.detail}`);
+    lines.push(`    Fix: ${f.fix}`);
+    if (f.scopes.length > 0) {
+      lines.push(`    Scopes: ${f.scopes.join(', ')}`);
+    }
+  }
+  lines.push('');
+  return lines;
+}
+
 /**
  * Formats an audit report as a plain-text report.
  * @param {object} report
@@ -25,25 +50,7 @@ export function toText(report) {
   ];
 
   for (const agent of agents) {
-    lines.push(`Agent: ${agent.name} — ${agent.score}/100 (${agent.rating.toUpperCase()})`);
-    const capNames = agent.effective_capabilities.map(
-      (c) => `${c.capability}${c.ungated ? '[ungated]' : '[gated]'}`
-    );
-    lines.push(`  Effective capabilities: ${capNames.length > 0 ? capNames.join(', ') : 'none'}`);
-
-    if (agent.findings.length === 0) {
-      lines.push('  Findings: none');
-    } else {
-      for (const f of agent.findings) {
-        lines.push(`  - [${f.severity.toUpperCase()}] ${f.id}: ${f.title}`);
-        lines.push(`    Detail: ${f.detail}`);
-        lines.push(`    Fix: ${f.fix}`);
-        if (f.scopes.length > 0) {
-          lines.push(`    Scopes: ${f.scopes.join(', ')}`);
-        }
-      }
-    }
-    lines.push('');
+    lines.push(...formatTextAgent(agent));
   }
 
   lines.push('Remediation Checklist');
@@ -183,6 +190,34 @@ export function toSarif(report, targetUri = 'policy.json') {
   };
 }
 
+function formatMarkdownAgent(agent) {
+  const caps = agent.effective_capabilities.map(
+    (c) => `\`${c.capability}\` (${c.ungated ? 'ungated' : 'gated'})`
+  );
+  const lines = [
+    `### ${agent.name} — ${agent.score}/100 (${agent.rating.toUpperCase()})`,
+    '',
+    `**Effective capabilities:** ${caps.length > 0 ? caps.join(', ') : 'None'}`,
+    '',
+  ];
+
+  if (agent.findings.length === 0) {
+    lines.push('_No findings._', '');
+    return lines;
+  }
+
+  for (const f of agent.findings) {
+    lines.push(`- **[${f.severity.toUpperCase()}] ${f.id}** — ${f.title}`);
+    lines.push(`  - **Detail:** ${f.detail}`);
+    lines.push(`  - **Fix:** ${f.fix}`);
+    if (f.scopes.length > 0) {
+      lines.push(`  - **Scopes:** ${f.scopes.map((s) => `\`${s}\``).join(', ')}`);
+    }
+  }
+  lines.push('');
+  return lines;
+}
+
 /**
  * Formats an audit report as GitHub-flavored Markdown.
  * @param {object} report
@@ -207,29 +242,7 @@ export function toMarkdown(report) {
   ];
 
   for (const agent of agents) {
-    lines.push(`### ${agent.name} — ${agent.score}/100 (${agent.rating.toUpperCase()})`);
-    lines.push('');
-    const caps = agent.effective_capabilities.map(
-      (c) => `\`${c.capability}\` (${c.ungated ? 'ungated' : 'gated'})`
-    );
-    lines.push(`**Effective capabilities:** ${caps.length > 0 ? caps.join(', ') : 'None'}`);
-    lines.push('');
-
-    if (agent.findings.length === 0) {
-      lines.push('_No findings._');
-      lines.push('');
-      continue;
-    }
-
-    for (const f of agent.findings) {
-      lines.push(`- **[${f.severity.toUpperCase()}] ${f.id}** — ${f.title}`);
-      lines.push(`  - **Detail:** ${f.detail}`);
-      lines.push(`  - **Fix:** ${f.fix}`);
-      if (f.scopes.length > 0) {
-        lines.push(`  - **Scopes:** ${f.scopes.map((s) => `\`${s}\``).join(', ')}`);
-      }
-    }
-    lines.push('');
+    lines.push(...formatMarkdownAgent(agent));
   }
 
   lines.push('## Ordered Remediation Checklist');

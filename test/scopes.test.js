@@ -65,6 +65,8 @@ describe('scopes catalog', () => {
     });
     assert.equal(isWildcardScope('email.read'), false);
     assert.equal(isWildcardScope('email.all'), true);
+    assert.equal(isWildcardScope(123), false);
+    assert.deepEqual(expandScope(null), { scopes: [], wildcard: false, unknown: true });
   });
 
   it('avoids Object prototype collisions using Object.hasOwn', () => {
