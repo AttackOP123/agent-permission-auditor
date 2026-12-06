@@ -123,7 +123,7 @@ Raw JSON ──► validate.js ──► capabilities.js ──► rules.js ─�
 | **Code Quality** | Modular single-purpose ESM files in `src/scopes.js`, `src/validate.js`, `src/capabilities.js`, `src/rules.js`, `src/policy.js`, `src/diff.js`, `src/engine.js`, `src/format.js`, `bin/audit.js`, `server/serve.js` |
 | **Security** | Allowlist validation & prototype-pollution immunity (`src/validate.js`, `src/scopes.js`), `256 KB` CLI/UI size check (`bin/audit.js`, `web/app.js`), strict CSP/headers/path-traversal blocking & `/healthz` probe (`server/serve.js`), `textContent`-only DOM rendering (`web/app.js`), non-root container (`Dockerfile`) |
 | **Efficiency** | Zero dependencies, O(V + E) BFS delegation traversal (`src/capabilities.js`), pre-read `stat()` size guard (`bin/audit.js`), fast `node --test` execution |
-| **Testing** | 44 automated tests across 10 suites in `test/*.test.js` covering validation, capabilities, all 13 rules, scoring, policy diff & stability, SARIF/Markdown/Text formatters, CLI exit codes & `--baseline` / `--list-rules`, and server security; CI via `.github/workflows/ci.yml` |
+| **Testing** | 45 automated tests across 11 suites in `test/*.test.js` covering validation, capabilities, all 13 rules, scoring, policy diff & stability, SARIF/Markdown/Text formatters, CLI exit codes & `--baseline` / `--list-rules`, static build, and server security; CI via `.github/workflows/ci.yml` |
 | **Accessibility** | Semantic landmarks, skip link, single `<h1>`, real `<label>`, `role="status"` live region, text+color severity badges, `44px` touch targets, `:focus-visible` outlines, high-contrast light/dark themes, `prefers-reduced-motion`, 360px responsive layout (`web/index.html`, `web/styles.css`, `web/app.js`) |
 | **Problem Statement Alignment** | Models combinatorial AI agent risk (`LETHAL_TRIFECTA`, `INJECTION_TO_ACTION`, transitive delegation escalation, missing spend/expiry/audit guardrails) and quantifies improvement via suggested policy re-auditing (`examples/risky.json`, `examples/safer.json`, `src/engine.js`) |
 
@@ -138,7 +138,9 @@ Raw JSON ──► validate.js ──► capabilities.js ──► rules.js ─�
 
 ---
 
-## Deployment to Google Cloud Run
+## Deployment (Google Cloud Run, Netlify, or Render)
+
+### Google Cloud Run
 
 The repository includes a hardened `Dockerfile` (`node:22-alpine`, non-root `USER node`, `HOST=0.0.0.0`, listening on Cloud Run's injected `PORT`).
 
@@ -150,6 +152,14 @@ gcloud run deploy agent-permission-auditor \
   --max-instances 2
 ```
 
+### Netlify (Free Static Hosting)
+
+`netlify.toml` runs `npm test && npm run build` (via `scripts/build-static.js`), publishes `_site/` without committing build artifacts, and sets the same strict CSP and security headers as `server/serve.js`.
+
+### Render (Free Web Service)
+
+Connect the GitHub repository on Render as a **Docker** service (uses `Dockerfile` and `/healthz`), or as a **Node** service with start command `HOST=0.0.0.0 npm start`.
+
 ---
 
 ## Project Layout
@@ -160,6 +170,8 @@ agent-permission-auditor/
 ├── examples/
 │   ├── risky.json          # 3-agent high-risk scenario (critical)
 │   └── safer.json          # 2-agent hardened scenario (minimal, 0 findings)
+├── scripts/
+│   └── build-static.js     # Assembles _site/ for static hosts (Netlify)
 ├── server/serve.js         # Hardened dependency-free static HTTP server
 ├── src/
 │   ├── capabilities.js     # Own + transitive delegation & cycle analysis
@@ -173,6 +185,7 @@ agent-permission-auditor/
 ├── test/                   # node:test suites (cross-platform paths)
 ├── web/                    # Accessible browser UI (textContent-only)
 ├── Dockerfile              # Cloud Run container image
+├── netlify.toml            # Netlify static build & security headers
 ├── .dockerignore
 ├── .env.example
 ├── .github/workflows/ci.yml

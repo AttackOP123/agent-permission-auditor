@@ -12,6 +12,7 @@
   },
   "scripts": {
     "start": "node server/serve.js",
+    "build": "node scripts/build-static.js",
     "test": "node --test",
     "audit": "node bin/audit.js"
   },

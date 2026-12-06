@@ -1,8 +1,11 @@
 node_modules
+_site
+.netlify
 .git
 .github
 test
 bin
+scripts
 *.log
 .env
 README.md
