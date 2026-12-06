@@ -33,8 +33,8 @@ Both the **CLI** (`bin/audit.js`) and the **browser UI** (`web/app.js`) import t
 **Requirements:** Node.js `>= 18` (zero external runtime or dev dependencies).
 
 ```bash
-# 1. Run the test suite (built-in node:test)
-npm test
+# 1. Run syntax/hygiene checks & test suite (built-in node:test)
+npm run lint && npm test
 
 # 2. Audit an example policy via CLI
 npm run audit -- examples/risky.json
@@ -176,8 +176,9 @@ agent-permission-auditor/
 │   ├── devops-coder.json       # Autonomous DevOps coding agent scenario
 │   └── enterprise-mesh.json    # 5-agent enterprise mesh with cycle
 ├── scripts/
-│   └── build-static.js         # Assembles _site/ for static hosts (Netlify)
-├── server/serve.js             # Hardened dependency-free static HTTP server
+│   ├── build-static.js         # Assembles _site/ for static hosts (Netlify)
+│   └── check-quality.js        # Zero-dependency syntax & static-safety checker (npm run lint)
+├── server/serve.js             # Hardened HTTP static server with CSP & ETag/304 support
 ├── src/
 │   ├── attack-paths.js         # Deterministic multi-step exploit-chain tracer
 │   ├── capabilities.js         # Own + transitive delegation & cycle analysis
@@ -192,7 +193,7 @@ agent-permission-auditor/
 │   ├── story.js                # Everyday Mode stories, A+..F grades & attack simulator
 │   └── validate.js             # Allowlist validator & normalizer
 ├── test/                       # node:test suites (unit, CLI, server, build, fuzz, a11y/CSP)
-├── web/                        # Modular browser UI (app, builders, dom, render-graph, render-report)
+├── web/                        # Modular browser UI (app, builders, dom, render-graph, render-report, simulator)
 ├── SECURITY.md                 # Formal threat model & trust boundaries
 ├── Dockerfile              # Cloud Run container image
 ├── netlify.toml            # Netlify static build & security headers

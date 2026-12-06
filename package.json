@@ -13,6 +13,7 @@
   "scripts": {
     "start": "node server/serve.js",
     "build": "node scripts/build-static.js",
+    "lint": "node scripts/check-quality.js",
     "test": "node --test",
     "test:coverage": "node --test --experimental-test-coverage",
     "audit": "node bin/audit.js"

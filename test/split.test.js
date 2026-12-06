@@ -102,7 +102,7 @@ describe('role-split recommender and single-finding fixes', () => {
       agents: [
         {
           name: 'ops',
-          scopes: ['custom.tool', 'files.write', 'health.read'],
+          scopes: ['custom.tool', 'files.write', 'health.read', 'banking.transfer'],
           third_party_sharing: true,
           data_retention_days: 180,
           delegates_to: ['ops-reader'],
@@ -115,11 +115,22 @@ describe('role-split recommender and single-finding fixes', () => {
       ],
     });
     let current = messy;
-    for (const id of ['UNKNOWN_SCOPE', 'NO_EXPIRY', 'NO_AUDIT_LOG', 'THIRD_PARTY_SHARING', 'LONG_RETENTION', 'DESTRUCTIVE_UNGATED', 'DELEGATION_CYCLE', 'NONEXISTENT_RULE']) {
+    for (const id of [
+      'UNKNOWN_SCOPE',
+      'NO_EXPIRY',
+      'NO_AUDIT_LOG',
+      'THIRD_PARTY_SHARING',
+      'LONG_RETENTION',
+      'DESTRUCTIVE_UNGATED',
+      'MONEY_CONTROLS',
+      'DELEGATION_ESCALATION',
+      'NONEXISTENT_RULE',
+    ]) {
       current = applySingleFix(current, { id, agent: 'ops', scopes: ['files.write'] });
     }
     const afterOps = audit(current).agents.find((a) => a.name === 'ops');
     assert.equal(afterOps.controls.audit_log, true);
+    assert.equal(afterOps.controls.spend_limit_per_day, 50);
     assert.equal(afterOps.controls.third_party_sharing, false);
     assert.equal(afterOps.controls.data_retention_days, 30);
     assert.deepEqual(afterOps.controls.delegates_to, []);

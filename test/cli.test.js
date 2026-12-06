@@ -107,16 +107,26 @@ describe('example policies and CLI', () => {
       const bigFile = path.join(tempDir, 'big.json');
       await writeFile(bigFile, ' '.repeat(MAX_INPUT_BYTES + 10), 'utf8');
 
-      const [noArgs, badFlag, missing, invalidRes, bigRes] = await Promise.all([
-        runCli([]),
-        runCli([SAFER_PATH, '--format', 'xml']),
-        runCli([path.join(ROOT, 'examples', 'does-not-exist.json')]),
-        runCli([invalidFile]),
-        runCli([bigFile]),
-      ]);
+      const [noArgs, badFlag, badFailOn, badImport, missingBaseline, eqJson, missing, invalidRes, bigRes] =
+        await Promise.all([
+          runCli([]),
+          runCli([SAFER_PATH, '--format', 'xml']),
+          runCli([SAFER_PATH, '--fail-on=extreme']),
+          runCli([SAFER_PATH, '--import=unknown']),
+          runCli([SAFER_PATH, '--baseline']),
+          runCli([SAFER_PATH, '--format=json']),
+          runCli([path.join(ROOT, 'examples', 'does-not-exist.json')]),
+          runCli([invalidFile]),
+          runCli([bigFile]),
+        ]);
 
       assert.equal(noArgs.code, 2);
       assert.equal(badFlag.code, 2);
+      assert.equal(badFailOn.code, 2);
+      assert.equal(badImport.code, 2);
+      assert.equal(missingBaseline.code, 2);
+      assert.equal(eqJson.code, 0);
+      assert.equal(JSON.parse(eqJson.stdout).summary.overall_score, 0);
       assert.equal(missing.code, 2);
       assert.equal(invalidRes.code, 2);
       assert.equal(bigRes.code, 2);

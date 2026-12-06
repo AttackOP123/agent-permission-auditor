@@ -63,6 +63,17 @@ describe('static server security and routing', () => {
 
       const headRes = await fetch(`${baseUrl}/examples/safer.json`, { method: 'HEAD' });
       assert.equal(headRes.status, 200);
+
+      const etag = engineRes.headers.get('etag');
+      assert.ok(etag && etag.startsWith('W/"'));
+      const cachedRes = await fetch(`${baseUrl}/src/engine.js`, { headers: { 'If-None-Match': etag } });
+      assert.equal(cachedRes.status, 304);
+
+      const notFoundRes = await fetch(`${baseUrl}/examples/missing-file.json`);
+      assert.equal(notFoundRes.status, 404);
+      assert.equal((await fetch(`${baseUrl}/src/%E0%A4%A`)).status, 400);
+      assert.equal((await fetch(`${baseUrl}/src/`)).status, 403);
+      assert.equal((await fetch(`${baseUrl}/healthz`, { method: 'HEAD' })).status, 200);
       assert.equal(await headRes.text(), '');
 
       const postRes = await fetch(`${baseUrl}/examples/safer.json`, { method: 'POST' });
@@ -91,6 +102,7 @@ describe('static server security and routing', () => {
         '/dom.js',
         '/render-graph.js',
         '/render-report.js',
+        '/simulator.js',
         '/builders.js',
         '/src/engine.js',
         '/src/format.js',

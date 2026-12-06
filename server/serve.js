@@ -184,13 +184,23 @@ export function createServer(rootDir = DEFAULT_ROOT_DIR) {
     }
 
     try {
-      const content = method === 'HEAD' ? null : await readFile(resolved.filePath);
-      res.writeHead(200, {
+      const etag = `W/"${fileStats.size}-${Math.trunc(fileStats.mtimeMs).toString(36)}"`;
+      const baseHeaders = {
         ...SECURITY_HEADERS,
         'Content-Type': resolved.contentType,
         'Content-Length': String(fileStats.size),
         'Cache-Control': 'no-cache',
-      });
+        ETag: etag,
+      };
+
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, baseHeaders);
+        res.end();
+        return;
+      }
+
+      const content = method === 'HEAD' ? null : await readFile(resolved.filePath);
+      res.writeHead(200, baseHeaders);
       if (method === 'HEAD') {
         res.end();
       } else {

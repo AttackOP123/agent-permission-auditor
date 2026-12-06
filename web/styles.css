@@ -941,6 +941,19 @@ h2 {
   }
 }
 
+@media (prefers-contrast: more) {
+  :root {
+    --border: #71717a;
+    --border-strong: #27272a;
+    --text-muted: #27272a;
+  }
+  :root[data-theme="dark"] {
+    --border: #a1a1aa;
+    --border-strong: #f4f4f5;
+    --text-muted: #e4e4e7;
+  }
+}
+
 @media (max-width: 480px) {
   .wrap {
     padding: 0 0.75rem;

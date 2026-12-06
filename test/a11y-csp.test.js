@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SECURITY_HEADERS } from '../server/serve.js';
+import { runQualityChecks } from '../scripts/check-quality.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -40,7 +41,7 @@ describe('accessibility invariants and CSP header parity', () => {
   });
 
   it('keeps DOM manipulation safe and CSP headers identical across server/serve.js and netlify.toml', () => {
-    for (const fileName of ['app.js', 'dom.js', 'render-graph.js', 'render-report.js', 'builders.js']) {
+    for (const fileName of ['app.js', 'dom.js', 'render-graph.js', 'render-report.js', 'simulator.js', 'builders.js']) {
       const jsSource = readFileSync(path.join(ROOT, 'web', fileName), 'utf8');
       assert.equal(
         /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/.test(jsSource),
@@ -56,5 +57,8 @@ describe('accessibility invariants and CSP header parity', () => {
         `netlify.toml must match ${headerName} header from server/serve.js`
       );
     }
+    const quality = runQualityChecks(ROOT);
+    assert.deepEqual(quality.errors, []);
+    assert.ok(quality.checked >= 30);
   });
 });

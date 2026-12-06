@@ -1,15 +1,10 @@
 import { audit } from '/src/engine.js';
-import { analyzeCapabilities } from '/src/capabilities.js';
 import { toMarkdown, toSarif } from '/src/format.js';
 import { autoImportPolicy } from '/src/importers.js';
 import { RULE_METADATA } from '/src/rules.js';
 import { KNOWN_SCOPES, SCOPE_CATALOG, isHighImpactScope } from '/src/scopes.js';
 import { applySingleFix } from '/src/split.js';
-import {
-  EVERYDAY_RULE_LABELS,
-  computeTrustGrade,
-  simulateAttackScenario,
-} from '/src/story.js';
+import { EVERYDAY_RULE_LABELS, computeTrustGrade } from '/src/story.js';
 import { MAX_INPUT_BYTES, ValidationError, validatePolicy } from '/src/validate.js';
 import { clearNode, decodeBase64Url, el, encodeBase64Url, populateTable } from './dom.js';
 import {
@@ -25,6 +20,12 @@ import {
   renderStoryboard,
   renderSummary,
 } from './render-report.js';
+import {
+  getActiveSimulationHighlights,
+  renderSimulationState,
+  startAttackSimulation,
+  stopSimulationTimer,
+} from './simulator.js';
 import { buildPolicyFromWizard, mergeAgentFromBuilder } from './builders.js';
 
 const THEME_STORAGE_KEY = 'apa-theme';
@@ -191,141 +192,22 @@ function handleSingleFix(finding) {
   runAudit(`Applied fix for ${finding.id} on ${finding.agent} (was ${prevScore}/100).`);
 }
 
-function getActiveSimulationHighlights() {
-  if (!state.simulation || state.simStepIndex <= 0) {
-    return { hitNodes: new Set(), blockedNodes: new Set(), activeEdges: new Set() };
-  }
-  const hitNodes = new Set();
-  const blockedNodes = new Set();
-  const activeEdges = new Set();
-
-  for (const step of state.simulation.steps.slice(0, state.simStepIndex)) {
-    if (step.status === 'blocked') {
-      if (step.actor !== 'Boundary Check') blockedNodes.add(step.actor);
-    } else {
-      hitNodes.add(step.actor);
-    }
-  }
-  for (let i = 0; i < Math.min(state.simStepIndex - 1, state.simulation.compromisedEdges.length); i += 1) {
-    activeEdges.add(state.simulation.compromisedEdges[i]);
-  }
-  return { hitNodes, blockedNodes, activeEdges };
-}
-
-function renderSimulationState() {
-  if (!state.simulation) {
-    dom.simOutput.hidden = true;
-    clearNode(dom.simStepsList);
-    dom.simFixSplitBtn.hidden = true;
-    dom.simStepBtn.disabled = false;
-    return;
-  }
-
-  dom.simOutput.hidden = false;
-  clearNode(dom.simStepsList);
-  const visibleSteps = state.simulation.steps.slice(0, state.simStepIndex);
-  const isFinished = state.simStepIndex >= state.simulation.steps.length;
-  dom.simStepBtn.disabled = isFinished;
-
-  if (!isFinished) {
-    dom.simVerdict.textContent =
-      `Replaying ${state.simulation.triggerLabel} (step ${state.simStepIndex}/${state.simulation.steps.length})...`;
-    dom.simVerdict.className = '';
-    dom.simFixSplitBtn.hidden = true;
-  } else if (state.simulation.blocked) {
-    dom.simVerdict.textContent =
-      `BLOCKED: ${state.simulation.triggerLabel} could not trigger unconfirmed actions.`;
-    dom.simVerdict.className = 'sim-step-blocked';
-    dom.simFixSplitBtn.hidden = true;
-  } else {
-    dom.simVerdict.textContent =
-      `COMPROMISED: ${state.simulation.triggerLabel} reached an unconfirmed action!`;
-    dom.simVerdict.className = 'sim-step-impact';
-    dom.simFixSplitBtn.hidden = false;
-  }
-
-  for (const step of visibleSteps) {
-    const li = el(
-      'li',
-      step.status === 'blocked' ? 'sim-step-blocked' : step.status === 'impact' ? 'sim-step-impact' : ''
-    );
-    li.textContent = `${step.headline} — ${step.explanation}`;
-    dom.simStepsList.appendChild(li);
-  }
-
-  if (state.lastReport) {
-    renderTopologySvg(dom.graphWrap, state.lastReport, getActiveSimulationHighlights());
-  }
-}
-
-function stopSimulationTimer() {
-  if (state.simTimer !== null) {
-    clearTimeout(state.simTimer);
-    state.simTimer = null;
-  }
-}
-
-function startAttackSimulation(autoAdvance = true) {
-  if (!state.lastValidatedPolicy || !state.lastReport) return;
-  if (!state.lastCapMap) {
-    state.lastCapMap = analyzeCapabilities(state.lastValidatedPolicy);
-  }
-  stopSimulationTimer();
-  state.simulation = simulateAttackScenario(
-    state.lastValidatedPolicy,
-    state.lastReport,
-    dom.simTriggerSelect.value,
-    state.lastCapMap
-  );
-
-  const reducedMotion =
-    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  if (!autoAdvance) {
-    state.simStepIndex = 1;
-    renderSimulationState();
-    return;
-  }
-
-  if (reducedMotion || state.simulation.steps.length <= 1) {
-    state.simStepIndex = state.simulation.steps.length;
-    renderSimulationState();
-    setStatus(dom.simVerdict.textContent);
-    return;
-  }
-
-  state.simStepIndex = 1;
-  renderSimulationState();
-
-  const advance = () => {
-    if (!state.simulation || state.simStepIndex >= state.simulation.steps.length) {
-      state.simTimer = null;
-      if (state.simulation) setStatus(dom.simVerdict.textContent);
-      return;
-    }
-    state.simStepIndex += 1;
-    renderSimulationState();
-    state.simTimer = setTimeout(advance, 700);
-  };
-  state.simTimer = setTimeout(advance, 700);
-}
-
 function rerenderAllViews() {
   if (!state.lastReport) return;
   renderSummary(dom.summaryCards, state.lastReport, state.audienceMode);
   renderStoryboard(dom.storyboardSection, dom.storyboardCards, state.lastReport);
   renderBaselineComparison(dom, state.lastReport, state.baselineReport);
   renderAgents(dom.agentsContainer, state.lastReport, state, handleSingleFix);
-  renderTopologySvg(dom.graphWrap, state.lastReport, getActiveSimulationHighlights());
+  renderTopologySvg(dom.graphWrap, state.lastReport, getActiveSimulationHighlights(state));
   renderAttackPaths(dom.attackPathsContainer, state.lastReport);
   renderMatrixAndDelegation(dom.matrixTable, dom.delegationContainer, state.lastReport);
   renderDiffAndChecklist(dom, state.lastReport);
   renderRecommendedPolicyView(dom, state.lastReport, state.recommendMode);
-  renderSimulationState();
+  renderSimulationState(dom, state);
 }
 
 function runAudit(statusPrefix = '') {
-  stopSimulationTimer();
+  stopSimulationTimer(state);
   state.simulation = null;
   state.simStepIndex = 0;
 
@@ -509,31 +391,33 @@ function bindInputControls() {
 function bindSimulationControls() {
   document.getElementById('quick-sim-btn').addEventListener('click', () => {
     activateTab(tabButtons[1]);
-    startAttackSimulation(true);
+    startAttackSimulation(dom, state, setStatus, true);
   });
-  document.getElementById('sim-run-btn').addEventListener('click', () => startAttackSimulation(true));
+  document.getElementById('sim-run-btn').addEventListener('click', () => {
+    startAttackSimulation(dom, state, setStatus, true);
+  });
   dom.simTriggerSelect.addEventListener('change', () => {
-    if (state.simulation) startAttackSimulation(true);
+    if (state.simulation) startAttackSimulation(dom, state, setStatus, true);
   });
   dom.simStepBtn.addEventListener('click', () => {
-    stopSimulationTimer();
+    stopSimulationTimer(state);
     if (!state.simulation) {
-      startAttackSimulation(false);
+      startAttackSimulation(dom, state, setStatus, false);
     } else if (state.simStepIndex < state.simulation.steps.length) {
       state.simStepIndex += 1;
-      renderSimulationState();
+      renderSimulationState(dom, state);
       if (state.simStepIndex >= state.simulation.steps.length) {
         setStatus(dom.simVerdict.textContent);
       }
     }
   });
   document.getElementById('sim-reset-btn').addEventListener('click', () => {
-    stopSimulationTimer();
+    stopSimulationTimer(state);
     state.simulation = null;
     state.simStepIndex = 0;
-    renderSimulationState();
+    renderSimulationState(dom, state);
     if (state.lastReport) {
-      renderTopologySvg(dom.graphWrap, state.lastReport, getActiveSimulationHighlights());
+      renderTopologySvg(dom.graphWrap, state.lastReport, getActiveSimulationHighlights(state));
     }
   });
   dom.simFixSplitBtn.addEventListener('click', () => {
@@ -541,7 +425,7 @@ function bindSimulationControls() {
     dom.policyInput.value = JSON.stringify(state.lastReport.recommendations.split_policy, null, 2);
     runAudit('Applied Least-Privilege Role Split.');
     activateTab(tabButtons[1]);
-    startAttackSimulation(true);
+    startAttackSimulation(dom, state, setStatus, true);
   });
 }
 
