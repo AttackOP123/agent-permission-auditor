@@ -77,12 +77,11 @@ export function resolvePublicPath(rawUrl, rootDir = DEFAULT_ROOT_DIR) {
   let targetRoot;
   let relativePath;
 
+  const WEB_ROOT_EXTENSIONS = new Set(['.html', '.js', '.css']);
+
   if (decoded === '/') {
     targetRoot = path.resolve(rootDir, 'web');
     relativePath = 'index.html';
-  } else if (decoded === '/index.html' || decoded === '/app.js' || decoded === '/styles.css') {
-    targetRoot = path.resolve(rootDir, 'web');
-    relativePath = decoded.slice(1);
   } else if (decoded.startsWith('/web/')) {
     targetRoot = path.resolve(rootDir, 'web');
     relativePath = decoded.slice('/web/'.length);
@@ -93,7 +92,14 @@ export function resolvePublicPath(rawUrl, rootDir = DEFAULT_ROOT_DIR) {
     targetRoot = path.resolve(rootDir, 'examples');
     relativePath = decoded.slice('/examples/'.length);
   } else {
-    return { ok: false, status: 403, reason: 'Directory not public' };
+    const candidate = decoded.slice(1);
+    const candidateExt = path.extname(candidate).toLowerCase();
+    if (!candidate.includes('/') && WEB_ROOT_EXTENSIONS.has(candidateExt)) {
+      targetRoot = path.resolve(rootDir, 'web');
+      relativePath = candidate;
+    } else {
+      return { ok: false, status: 403, reason: 'Directory not public' };
+    }
   }
 
   if (!relativePath || relativePath.endsWith('/')) {

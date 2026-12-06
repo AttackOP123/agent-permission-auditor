@@ -22,13 +22,16 @@ import {
   makeRiskMeter,
   makeSeverityTag,
   populateTable,
-} from '/web/dom.js';
+} from './dom.js';
 import {
   renderAttackPaths,
   renderDiffTable,
   renderMatrixAndDelegation,
   renderTopologySvg,
-} from '/web/render-graph.js';
+} from './render-graph.js';
+import { buildPolicyFromWizard, mergeAgentFromBuilder } from './builders.js';
+
+const THEME_STORAGE_KEY = 'apa-theme';
 
 const dom = {
   policyInput: document.getElementById('policy-input'),
@@ -64,6 +67,7 @@ const dom = {
   builderForm: document.getElementById('agent-builder-form'),
   builderScopesGrid: document.getElementById('builder-scopes-grid'),
   builderDetails: document.getElementById('agent-builder-details'),
+  jsonEditorDetails: document.getElementById('json-editor-details'),
   simTriggerSelect: document.getElementById('sim-trigger'),
   simOutput: document.getElementById('sim-output'),
   simVerdict: document.getElementById('sim-verdict'),
@@ -101,10 +105,31 @@ function setStatus(message, isError = false) {
   dom.statusRegion.classList.toggle('is-error', isError);
 }
 
-function applyTheme(dark) {
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+function applyTheme(dark, persist = false) {
+  const mode = dark ? 'dark' : 'light';
+  document.documentElement.dataset.theme = mode;
   dom.themeToggleBtn.setAttribute('aria-pressed', String(dark));
   dom.themeToggleBtn.textContent = dark ? 'Light mode' : 'Dark mode';
+  if (persist) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage failures in restricted browsing contexts
+    }
+  }
+}
+
+function initTheme() {
+  let saved = null;
+  try {
+    saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+  } catch {
+    saved = null;
+  }
+  const prefersDark =
+    saved === 'dark' ||
+    (saved === null && Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+  applyTheme(prefersDark, false);
 }
 
 function activateTab(targetTab) {
@@ -479,7 +504,7 @@ function startAttackSimulation(autoAdvance = true) {
     return;
   }
 
-  if (reducedMotion) {
+  if (reducedMotion || state.simulation.steps.length <= 1) {
     state.simStepIndex = state.simulation.steps.length;
     renderSimulationState();
     setStatus(dom.simVerdict.textContent);
@@ -652,6 +677,14 @@ function triggerDownload(content, filename, mimeType) {
   URL.revokeObjectURL(url);
 }
 
+function bindDownload(buttonId, filename, mimeType, statusLabel, buildContent) {
+  document.getElementById(buttonId).addEventListener('click', () => {
+    if (!state.lastReport) return;
+    triggerDownload(buildContent(state.lastReport), filename, mimeType);
+    setStatus(statusLabel);
+  });
+}
+
 function readLocalJsonFile(inputEl, onText) {
   const file = inputEl.files && inputEl.files[0];
   inputEl.value = '';
@@ -668,7 +701,7 @@ function readLocalJsonFile(inputEl, onText) {
 
 function setupEventListeners() {
   dom.themeToggleBtn.addEventListener('click', () => {
-    applyTheme(document.documentElement.dataset.theme !== 'dark');
+    applyTheme(document.documentElement.dataset.theme !== 'dark', true);
   });
 
   const setAudience = (mode) => {
@@ -680,10 +713,12 @@ function setupEventListeners() {
   dom.audienceEverydayBtn.addEventListener('click', () => setAudience('everyday'));
   dom.audienceEngineerBtn.addEventListener('click', () => setAudience('engineer'));
 
-  dom.presetSelect.addEventListener('change', () => {
+  const loadSelectedPreset = () => {
     const option = dom.presetSelect.options[dom.presetSelect.selectedIndex];
     loadExample(dom.presetSelect.value, option ? option.textContent : 'preset');
-  });
+  };
+  dom.presetSelect.addEventListener('change', loadSelectedPreset);
+  document.getElementById('load-preset-btn').addEventListener('click', loadSelectedPreset);
 
   document.getElementById('audit-btn').addEventListener('click', () => runAudit());
   document.getElementById('quick-sim-btn').addEventListener('click', () => {
@@ -719,55 +754,12 @@ function setupEventListeners() {
 
   dom.taskWizardForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    const taskScopes = [
-      ['wiz-task-email-read', ['email.read']],
-      ['wiz-task-email-send', ['email.send']],
-      ['wiz-task-web-browse', ['web.browse']],
-      ['wiz-task-files', ['files.read', 'files.write', 'files.delete']],
-      ['wiz-task-money', ['banking.read', 'payments.send']],
-      ['wiz-task-health', ['health.read']],
-      ['wiz-task-home', ['smarthome.control']],
-      ['wiz-task-code', ['code.execute', 'shell.execute']],
-    ].flatMap(([id, scopes]) => (document.getElementById(id).checked ? scopes : []));
-
-    if (taskScopes.length === 0) {
-      setStatus('Pick at least one task in the Quick Task Wizard.', true);
+    const res = buildPolicyFromWizard();
+    if (!res.ok) {
+      setStatus(res.error, true);
       return;
     }
-
-    const teamStyle = document.getElementById('wiz-team-style').value;
-    const guardApproval = document.getElementById('wiz-guard-approval').checked;
-    const guardSpend = document.getElementById('wiz-guard-spend').checked;
-    const guardExpiry = document.getElementById('wiz-guard-expiry').checked;
-    const guardAudit = document.getElementById('wiz-guard-audit').checked;
-
-    const buildAgent = (name, scopes, delegatesTo = []) => {
-      const hi = scopes.filter(isHighImpactScope);
-      const hasMoney = scopes.some((s) => s === 'payments.send' || s === 'banking.transfer');
-      return {
-        name,
-        scopes,
-        requires_approval: guardApproval && hi.length > 0 ? hi : false,
-        spend_limit_per_day: hasMoney && guardSpend ? 50 : null,
-        scope_expiry_days: guardExpiry ? 30 : null,
-        audit_log: guardAudit,
-        third_party_sharing: false,
-        data_retention_days: 30,
-        delegates_to: delegatesTo,
-      };
-    };
-
-    const readerScopes = taskScopes.filter((s) => !isHighImpactScope(s));
-    const actionScopes = taskScopes.filter(isHighImpactScope);
-    const agents =
-      teamStyle !== 'all-in-one' && readerScopes.length > 0 && actionScopes.length > 0
-        ? [
-            buildAgent('reader-helper', readerScopes, teamStyle === 'connected' ? ['action-helper'] : []),
-            buildAgent('action-helper', actionScopes),
-          ]
-        : [buildAgent(teamStyle === 'all-in-one' ? 'all-in-one-assistant' : 'my-ai-helper', taskScopes)];
-
-    dom.policyInput.value = JSON.stringify({ owner: 'My AI Team', agents }, null, 2);
+    dom.policyInput.value = JSON.stringify(res.policy, null, 2);
     dom.wizardDetails.open = false;
     runAudit('Built custom AI team from Task Wizard.');
   });
@@ -829,6 +821,7 @@ function setupEventListeners() {
   document.getElementById('format-btn').addEventListener('click', () => {
     try {
       dom.policyInput.value = JSON.stringify(JSON.parse(dom.policyInput.value), null, 2);
+      dom.jsonEditorDetails.open = true;
       setStatus('Formatted policy JSON.');
     } catch (err) {
       setStatus(`Cannot format invalid JSON (${err.message}).`, true);
@@ -837,86 +830,23 @@ function setupEventListeners() {
 
   dom.builderForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    const name = document.getElementById('builder-name').value.trim();
-    if (!name) {
-      setStatus('Agent name is required.', true);
+    const res = mergeAgentFromBuilder(dom.policyInput.value, dom.builderScopesGrid);
+    if (!res.ok) {
+      setStatus(res.error, true);
       return;
     }
-
-    let policyObj = { owner: 'Workspace', agents: [] };
-    const rawCurrent = dom.policyInput.value.trim();
-    if (rawCurrent) {
-      try {
-        const parsed = JSON.parse(rawCurrent);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          policyObj = {
-            owner: typeof parsed.owner === 'string' ? parsed.owner : 'Workspace',
-            agents: Array.isArray(parsed.agents) ? [...parsed.agents] : [],
-          };
-        }
-      } catch {
-        setStatus('Fix invalid JSON in the editor before applying builder changes.', true);
-        return;
-      }
-    }
-
-    const selectedScopes = Array.from(
-      dom.builderScopesGrid.querySelectorAll('input[type="checkbox"]:checked')
-    ).map((cb) => cb.value);
-
-    const approvalMode = document.getElementById('builder-approval').value;
-    const hiScopes = selectedScopes.filter(isHighImpactScope);
-    const requiresApproval =
-      approvalMode === 'all' ? true : approvalMode === 'high-impact' && hiScopes.length > 0 ? hiScopes : false;
-
-    const spendRaw = document.getElementById('builder-spend').value.trim();
-    const expiryRaw = document.getElementById('builder-expiry').value.trim();
-    const retentionRaw = document.getElementById('builder-retention').value.trim();
-    const delegatesRaw = document.getElementById('builder-delegates').value.trim();
-
-    const agentEntry = {
-      name,
-      scopes: selectedScopes,
-      requires_approval: requiresApproval,
-      spend_limit_per_day: spendRaw === '' ? null : Number(spendRaw),
-      scope_expiry_days: expiryRaw === '' ? null : Number.parseInt(expiryRaw, 10),
-      audit_log: document.getElementById('builder-audit-log').checked,
-      third_party_sharing: document.getElementById('builder-sharing').checked,
-      data_retention_days: retentionRaw === '' ? null : Number.parseInt(retentionRaw, 10),
-      delegates_to: delegatesRaw ? delegatesRaw.split(',').map((s) => s.trim()).filter(Boolean) : [],
-    };
-
-    const existingIndex = policyObj.agents.findIndex(
-      (a) => a && typeof a.name === 'string' && a.name.toLowerCase() === name.toLowerCase()
-    );
-    if (existingIndex >= 0) {
-      policyObj.agents[existingIndex] = agentEntry;
-    } else {
-      policyObj.agents.push(agentEntry);
-    }
-
-    dom.policyInput.value = JSON.stringify(policyObj, null, 2);
+    dom.policyInput.value = JSON.stringify(res.policy, null, 2);
     dom.builderDetails.open = false;
-    runAudit(`Applied agent "${name}".`);
+    runAudit(`Applied agent "${res.name}".`);
   });
 
-  document.getElementById('download-md').addEventListener('click', () => {
-    if (!state.lastReport) return;
-    triggerDownload(toMarkdown(state.lastReport), 'agent-permission-audit.md', 'text/markdown;charset=utf-8');
-    setStatus('Exported Markdown report.');
-  });
-
-  document.getElementById('download-json').addEventListener('click', () => {
-    if (!state.lastReport) return;
-    triggerDownload(JSON.stringify(state.lastReport, null, 2), 'agent-permission-audit.json', 'application/json;charset=utf-8');
-    setStatus('Exported JSON audit report.');
-  });
-
-  document.getElementById('download-sarif').addEventListener('click', () => {
-    if (!state.lastReport) return;
-    triggerDownload(JSON.stringify(toSarif(state.lastReport), null, 2), 'agent-permission-audit.sarif', 'application/sarif+json;charset=utf-8');
-    setStatus('Exported SARIF report.');
-  });
+  bindDownload('download-md', 'agent-permission-audit.md', 'text/markdown;charset=utf-8', 'Exported Markdown report.', toMarkdown);
+  bindDownload('download-json', 'agent-permission-audit.json', 'application/json;charset=utf-8', 'Exported JSON audit report.', (r) =>
+    JSON.stringify(r, null, 2)
+  );
+  bindDownload('download-sarif', 'agent-permission-audit.sarif', 'application/sarif+json;charset=utf-8', 'Exported SARIF report.', (r) =>
+    JSON.stringify(toSarif(r), null, 2)
+  );
 
   const setRecommendMode = (mode) => {
     state.recommendMode = mode;
@@ -996,7 +926,7 @@ function loadFromHashOrDefault() {
   loadExample('/examples/risky.json', 'Risky Workspace');
 }
 
-applyTheme(Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+initTheme();
 initBuilderScopes();
 initReferenceTables();
 setupEventListeners();

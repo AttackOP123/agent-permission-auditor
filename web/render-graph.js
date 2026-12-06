@@ -3,7 +3,7 @@
  */
 
 import { CAPABILITIES } from '/src/scopes.js';
-import { clearNode, el, makeSeverityTag, populateTable, svgEl } from '/web/dom.js';
+import { clearNode, el, makeSeverityTag, populateTable, svgEl } from './dom.js';
 
 function createArrowMarker(id, className) {
   const marker = svgEl('marker', {
