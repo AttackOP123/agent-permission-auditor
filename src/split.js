@@ -159,6 +159,7 @@ export function buildSplitPolicy(policy) {
   const splitNotes = [];
   const usedLower = new Set(suggested_policy.agents.map((a) => a.name.toLowerCase()));
   const nextAgents = [];
+  let splitBudget = Math.max(0, MAX_AGENTS - suggested_policy.agents.length);
 
   for (const agent of suggested_policy.agents) {
     if (agent.delegates_to.length > 0) {
@@ -170,8 +171,11 @@ export function buildSplitPolicy(policy) {
       splitNotes.push(`Disabled third_party_sharing on "${agent.name}".`);
     }
 
-    if (nextAgents.length + 2 <= MAX_AGENTS) {
+    if (splitBudget > 0) {
       const splitResult = splitAgentForLeastPrivilege(agent, usedLower, splitNotes);
+      if (splitResult.length > 1) {
+        splitBudget -= splitResult.length - 1;
+      }
       nextAgents.push(...splitResult);
     } else {
       nextAgents.push({

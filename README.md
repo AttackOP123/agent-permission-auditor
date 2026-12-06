@@ -18,11 +18,11 @@ Over the next five years, individuals and small teams will routinely grant AI ag
 Agent Permission Auditor takes a JSON description of your AI agents and their permissions and produces:
 
 1. **0–100 Risk Score & Rating** per agent and overall (`minimal`, `low`, `medium`, `high`, `critical`).
-2. **Plain-Language Findings** across 13 deterministic security rules with exact fixes and implicated scopes.
-3. **Effective Capability Matrix & Delegation Graph** mapping every agent across all 8 capabilities (direct vs. delegated, gated vs. ungated) and flagging delegation cycles.
-4. **Field-Level Policy Diff & Remediation Checklist** showing exact configuration changes, automatically resolved findings, and a deduplicated checklist ordered by severity.
-5. **Measured Projected Score:** Automatically re-audits the suggested policy so the risk reduction is quantified before applying changes.
-6. **Production Exports, Visual Builder & CI Integration:** Export Markdown, JSON, and SARIF v2.1.0 reports, run baseline policy comparisons (`--baseline` in CLI or live in the browser), build/edit agents visually, and browse the built-in Rules & Scopes reference.
+2. **Plain-Language Findings & Single-Fix Actions** across 13 deterministic security rules with exact fixes, implicated scopes, and per-finding remediation buttons.
+3. **SVG Delegation Graph, Attack-Path Simulator & Capability Matrix** visualizing agent delegation chains, step-by-step exploit paths (`LETHAL_TRIFECTA`, `INJECTION_TO_ACTION`, `CREDENTIAL_ACCESS`, `DELEGATION_ESCALATION`), and all 8 capabilities.
+4. **Hardened Policy & Least-Privilege Role Split** comparing a topology-preserving hardened policy (`suggested_policy`) against an aggressive least-privilege split (`split_policy`, driving `examples/risky.json` from `89` down to `0`).
+5. **Real-World Config Importers (`mcp.json`, Tool Manifests):** Deterministically imports MCP `mcpServers` and OpenAI/function-calling tool manifests via CLI (`--import auto|mcp|tools`) or browser UI.
+6. **Production Exports, Permalinks & CI Integration:** Export Markdown, JSON, and SARIF v2.1.0 reports, compare baselines (`--baseline`), share client-side `#policy=` links, and generate CI workflows (`--init-ci`).
 
 Both the **CLI** (`bin/audit.js`) and the **browser UI** (`web/app.js`) import the exact same zero-dependency ES module engine (`src/`). All browser analysis runs locally with zero network transmission of user policies.
 
@@ -41,7 +41,9 @@ npm run audit -- examples/risky.json
 npm run audit -- examples/safer.json --format markdown
 npm run audit -- examples/risky.json --fail-on high --format sarif
 npm run audit -- examples/safer.json --baseline examples/risky.json
+npm run audit -- mcp.json --import auto
 npm run audit -- --list-rules
+npm run audit -- --init-ci
 
 # 3. Start the local web UI (http://127.0.0.1:8080)
 npm start
@@ -120,10 +122,10 @@ Raw JSON ──► validate.js ──► capabilities.js ──► rules.js ─�
 
 | Criterion | Files Satisfying It |
 | --- | --- |
-| **Code Quality** | Modular single-purpose ESM files in `src/scopes.js`, `src/validate.js`, `src/capabilities.js`, `src/rules.js`, `src/policy.js`, `src/diff.js`, `src/engine.js`, `src/format.js`, `bin/audit.js`, `server/serve.js` |
-| **Security** | Allowlist validation & prototype-pollution immunity (`src/validate.js`, `src/scopes.js`), `256 KB` CLI/UI size check (`bin/audit.js`, `web/app.js`), strict CSP/headers/path-traversal blocking & `/healthz` probe (`server/serve.js`), `textContent`-only DOM rendering (`web/app.js`), non-root container (`Dockerfile`) |
-| **Efficiency** | Zero dependencies, O(V + E) BFS delegation traversal (`src/capabilities.js`), pre-read `stat()` size guard (`bin/audit.js`), fast `node --test` execution |
-| **Testing** | 45 automated tests across 11 suites in `test/*.test.js` covering validation, capabilities, all 13 rules, scoring, policy diff & stability, SARIF/Markdown/Text formatters, CLI exit codes & `--baseline` / `--list-rules`, static build, and server security; CI via `.github/workflows/ci.yml` |
+| **Code Quality** | Modular single-purpose ESM files in `src/scopes.js`, `src/validate.js`, `src/capabilities.js`, `src/rules.js`, `src/policy.js`, `src/diff.js`, `src/attack-paths.js`, `src/split.js`, `src/importers.js`, `src/engine.js`, `src/format.js`, `bin/audit.js`, `server/serve.js` |
+| **Security** | Formal threat model in `SECURITY.md`, allowlist validation & prototype-pollution immunity (`src/validate.js`, `src/scopes.js`), `256 KB` CLI/UI size check (`bin/audit.js`, `web/app.js`), strict CSP/headers/path-traversal blocking & `/healthz` probe (`server/serve.js`, `netlify.toml`), `textContent`/`createElementNS`-only DOM rendering (`web/app.js`), non-root container (`Dockerfile`) |
+| **Efficiency** | Zero dependencies, O(V + E) BFS delegation & attack-path traversal (`src/capabilities.js`, `src/attack-paths.js`), pre-read `stat()` size guard (`bin/audit.js`), 50-agent dense-graph fuzz benchmark (`test/fuzz.test.js`) |
+| **Testing** | 56 automated tests across 16 suites (`npm test` & `npm run test:coverage`) covering validation, capabilities, all 13 rules, attack paths, role splits, MCP/tool importers, policy diff, SARIF/Markdown/Text formatters, CLI flags, static build, 120-trial fuzzing, accessibility/CSP parity (`test/a11y-csp.test.js`), and server security; CI via `.github/workflows/ci.yml` |
 | **Accessibility** | Semantic landmarks, skip link, single `<h1>`, real `<label>`, `role="status"` live region, text+color severity badges, `44px` touch targets, `:focus-visible` outlines, high-contrast light/dark themes, `prefers-reduced-motion`, 360px responsive layout (`web/index.html`, `web/styles.css`, `web/app.js`) |
 | **Problem Statement Alignment** | Models combinatorial AI agent risk (`LETHAL_TRIFECTA`, `INJECTION_TO_ACTION`, transitive delegation escalation, missing spend/expiry/audit guardrails) and quantifies improvement via suggested policy re-auditing (`examples/risky.json`, `examples/safer.json`, `src/engine.js`) |
 
@@ -168,22 +170,29 @@ Connect the GitHub repository on Render as a **Docker** service (uses `Dockerfil
 agent-permission-auditor/
 ├── bin/audit.js            # CLI entry point (exit codes 0, 1, 2)
 ├── examples/
-│   ├── risky.json          # 3-agent high-risk scenario (critical)
-│   └── safer.json          # 2-agent hardened scenario (minimal, 0 findings)
+│   ├── risky.json              # 3-agent high-risk scenario (critical)
+│   ├── safer.json              # 2-agent hardened scenario (minimal, 0 findings)
+│   ├── healthcare-triage.json  # Healthcare triage bot scenario
+│   ├── devops-coder.json       # Autonomous DevOps coding agent scenario
+│   └── enterprise-mesh.json    # 5-agent enterprise mesh with cycle
 ├── scripts/
-│   └── build-static.js     # Assembles _site/ for static hosts (Netlify)
-├── server/serve.js         # Hardened dependency-free static HTTP server
+│   └── build-static.js         # Assembles _site/ for static hosts (Netlify)
+├── server/serve.js             # Hardened dependency-free static HTTP server
 ├── src/
-│   ├── capabilities.js     # Own + transitive delegation & cycle analysis
-│   ├── diff.js             # Field-level policy diff, delegation graph, baseline compare
-│   ├── engine.js           # Scoring, rating, and re-audit orchestration
-│   ├── format.js           # Text, Markdown, and SARIF v2.1.0 renderers
-│   ├── policy.js           # Tightened policy generator & checklist
-│   ├── rules.js            # 13 pure security rule evaluators
-│   ├── scopes.js           # Scope-to-capability catalog & wildcards
-│   └── validate.js         # Allowlist validator & normalizer
-├── test/                   # node:test suites (cross-platform paths)
-├── web/                    # Accessible browser UI (textContent-only)
+│   ├── attack-paths.js         # Deterministic multi-step exploit-chain tracer
+│   ├── capabilities.js         # Own + transitive delegation & cycle analysis
+│   ├── diff.js                 # Field-level policy diff, delegation graph, baseline compare
+│   ├── engine.js               # Scoring, rating, and re-audit orchestration
+│   ├── format.js               # Text, Markdown, and SARIF v2.1.0 renderers
+│   ├── importers.js            # MCP mcpServers & OpenAI tool-manifest importers
+│   ├── policy.js               # Tightened policy generator & checklist
+│   ├── rules.js                # 13 pure security rule evaluators + metadata
+│   ├── scopes.js               # Scope-to-capability catalog & wildcards
+│   ├── split.js                # Least-privilege role splitter & single-fix engine
+│   └── validate.js             # Allowlist validator & normalizer
+├── test/                       # node:test suites (unit, CLI, server, fuzz, a11y/CSP)
+├── web/                        # Accessible browser UI (textContent/createElementNS only)
+├── SECURITY.md                 # Formal threat model & trust boundaries
 ├── Dockerfile              # Cloud Run container image
 ├── netlify.toml            # Netlify static build & security headers
 ├── .dockerignore
