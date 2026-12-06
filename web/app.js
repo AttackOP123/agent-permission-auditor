@@ -72,6 +72,7 @@ const dom = {
   simOutput: document.getElementById('sim-output'),
   simVerdict: document.getElementById('sim-verdict'),
   simStepsList: document.getElementById('sim-steps-list'),
+  simStepBtn: document.getElementById('sim-step-btn'),
   simFixSplitBtn: document.getElementById('sim-fix-split-btn'),
   clearBaselineBtn: document.getElementById('clear-baseline'),
   modeHardenedBtn: document.getElementById('mode-hardened'),
@@ -439,6 +440,7 @@ function renderSimulationState() {
     dom.simOutput.hidden = true;
     clearNode(dom.simStepsList);
     dom.simFixSplitBtn.hidden = true;
+    dom.simStepBtn.disabled = false;
     return;
   }
 
@@ -446,6 +448,7 @@ function renderSimulationState() {
   clearNode(dom.simStepsList);
   const visibleSteps = state.simulation.steps.slice(0, state.simStepIndex);
   const isFinished = state.simStepIndex >= state.simulation.steps.length;
+  dom.simStepBtn.disabled = isFinished;
 
   if (!isFinished) {
     dom.simVerdict.textContent =
@@ -726,13 +729,19 @@ function setupEventListeners() {
     startAttackSimulation(true);
   });
   document.getElementById('sim-run-btn').addEventListener('click', () => startAttackSimulation(true));
-  document.getElementById('sim-step-btn').addEventListener('click', () => {
+  dom.simTriggerSelect.addEventListener('change', () => {
+    if (state.simulation) startAttackSimulation(true);
+  });
+  dom.simStepBtn.addEventListener('click', () => {
     stopSimulationTimer();
     if (!state.simulation) {
       startAttackSimulation(false);
     } else if (state.simStepIndex < state.simulation.steps.length) {
       state.simStepIndex += 1;
       renderSimulationState();
+      if (state.simStepIndex >= state.simulation.steps.length) {
+        setStatus(dom.simVerdict.textContent);
+      }
     }
   });
   document.getElementById('sim-reset-btn').addEventListener('click', () => {
@@ -781,15 +790,20 @@ function setupEventListeners() {
     try {
       validatePolicy(autoImportPolicy(raw).policy);
       window.location.hash = `policy=${encodeBase64Url(raw)}`;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(window.location.href);
-        setStatus('Copied shareable policy link to clipboard.');
-      } else {
-        setStatus('Updated URL hash with shareable policy link.');
-      }
     } catch (err) {
       setStatus(`Cannot create share link (${err.message}).`, true);
+      return;
     }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        setStatus('Copied shareable policy link to clipboard.');
+        return;
+      } catch {
+        // Fall back to reporting hash update when clipboard write is blocked
+      }
+    }
+    setStatus('Updated URL hash with shareable policy link.');
   });
 
   document.getElementById('set-baseline').addEventListener('click', () => {

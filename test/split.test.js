@@ -53,4 +53,47 @@ describe('role-split recommender and single-finding fixes', () => {
     assert.equal(fixedMoney.agents[0].spend_limit_per_day, 50);
     assert.deepEqual(fixedMoney.agents[0].requires_approval, ['payments.send']);
   });
+
+  it('applySingleFix cleans dangling delegation targets on split and resolves delegated or wildcard findings', () => {
+    const mesh = JSON.parse(
+      readFileSync(path.resolve(__dirname, '..', 'examples', 'enterprise-mesh.json'), 'utf8')
+    );
+    const meshReport = audit(mesh);
+    const routerTrifecta = meshReport.agents
+      .find((a) => a.name === 'triage-router')
+      .findings.find((f) => f.id === 'LETHAL_TRIFECTA');
+    const afterRouterSplit = audit(applySingleFix(validatePolicy(mesh), routerTrifecta));
+    assert.ok(afterRouterSplit.summary.agents >= mesh.agents.length);
+
+    const frontInjection = meshReport.agents
+      .find((a) => a.name === 'front-desk')
+      .findings.find((f) => f.id === 'INJECTION_TO_ACTION');
+    const afterFrontInjection = audit(applySingleFix(validatePolicy(mesh), frontInjection));
+    const resolvedFront = afterFrontInjection.agents
+      .find((a) => a.name === 'front-desk')
+      .findings.some((f) => f.id === 'INJECTION_TO_ACTION');
+    assert.equal(resolvedFront, false);
+
+    const risky = JSON.parse(readFileSync(RISKY_PATH, 'utf8'));
+    const riskyReport = audit(risky);
+    const browserTrifecta = riskyReport.agents
+      .find((a) => a.name === 'research-browser')
+      .findings.find((f) => f.id === 'LETHAL_TRIFECTA');
+    const afterBrowserFix = audit(applySingleFix(validatePolicy(risky), browserTrifecta));
+    const fixedBrowserTrifecta = afterBrowserFix.agents
+      .find((a) => a.name === 'research-browser')
+      .findings.find((f) => f.id === 'LETHAL_TRIFECTA');
+    assert.equal(fixedBrowserTrifecta.severity, 'medium');
+
+    const credPolicy = validatePolicy({
+      agents: [{ name: 'deployer', scopes: ['passwords.read', 'web.post'] }],
+    });
+    const credFinding = audit(credPolicy).agents[0].findings.find((f) => f.id === 'CREDENTIAL_ACCESS');
+    const step1 = applySingleFix(credPolicy, credFinding);
+    const step1Finding = audit(step1).agents[0].findings.find((f) => f.id === 'CREDENTIAL_ACCESS');
+    assert.equal(step1Finding.severity, 'high');
+    const step2 = applySingleFix(step1, step1Finding);
+    const step2Finding = audit(step2).agents[0].findings.find((f) => f.id === 'CREDENTIAL_ACCESS');
+    assert.equal(step2Finding, undefined);
+  });
 });

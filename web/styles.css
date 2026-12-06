@@ -196,6 +196,11 @@ h2 {
   cursor: pointer;
 }
 
+.btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
 .btn-compact {
   min-height: 44px;
   padding: 0 0.7rem;
@@ -258,11 +263,27 @@ h2 {
 .builder-summary {
   display: flex;
   align-items: center;
+  gap: 0.5rem;
   min-height: 44px;
   padding: 0 0.85rem;
   font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
+  list-style: none;
+}
+
+.builder-summary::-webkit-details-marker {
+  display: none;
+}
+
+.builder-summary::before {
+  content: '▸';
+  font-size: 0.85rem;
+  transition: transform 0.15s ease;
+}
+
+.builder-details[open] > .builder-summary::before {
+  transform: rotate(90deg);
 }
 
 .builder-form {

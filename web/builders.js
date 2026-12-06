@@ -2,6 +2,7 @@
  * Form-to-policy builders for the Quick Task Wizard and Single-Agent Editor.
  */
 
+import { autoImportPolicy } from '/src/importers.js';
 import { isHighImpactScope } from '/src/scopes.js';
 
 const WIZARD_TASK_SCOPES = Object.freeze([
@@ -79,11 +80,11 @@ export function mergeAgentFromBuilder(rawCurrent, scopesGrid) {
   const trimmed = rawCurrent.trim();
   if (trimmed) {
     try {
-      const parsed = JSON.parse(trimmed);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const imported = autoImportPolicy(trimmed).policy;
+      if (imported && typeof imported === 'object' && !Array.isArray(imported)) {
         policyObj = {
-          owner: typeof parsed.owner === 'string' ? parsed.owner : 'Workspace',
-          agents: Array.isArray(parsed.agents) ? [...parsed.agents] : [],
+          owner: typeof imported.owner === 'string' ? imported.owner : 'Workspace',
+          agents: Array.isArray(imported.agents) ? [...imported.agents] : [],
         };
       }
     } catch {
