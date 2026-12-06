@@ -15,6 +15,9 @@ export function toText(report) {
     `Owner: ${owner}`,
     `Overall Risk: ${summary.overall_score}/100 (${summary.rating.toUpperCase()})`,
     `Projected After Tightening: ${summary.projected_score}/100 (${summary.projected_rating.toUpperCase()})`,
+    ...(typeof summary.split_score === 'number'
+      ? [`Projected After Role Split: ${summary.split_score}/100 (${summary.split_rating.toUpperCase()})`]
+      : []),
     `Agents: ${summary.agents} | Findings: ${summary.findings} ` +
       `(critical: ${summary.counts.critical}, high: ${summary.counts.high}, ` +
       `medium: ${summary.counts.medium}, low: ${summary.counts.low})`,
@@ -61,6 +64,18 @@ export function toText(report) {
     lines.push('--------------');
     for (const rem of recommendations.removed_scopes) {
       lines.push(`- ${rem.agent}: ${rem.scope} (${rem.reason})`);
+    }
+  }
+
+  if (report.attack_paths && report.attack_paths.length > 0) {
+    lines.push('');
+    lines.push('Attack Paths');
+    lines.push('------------');
+    for (const ap of report.attack_paths) {
+      lines.push(`- [${ap.severity.toUpperCase()}] ${ap.summary}`);
+      for (const step of ap.steps) {
+        lines.push(`  ${step.step}. (${step.actor}) ${step.action}`);
+      }
     }
   }
 
@@ -181,6 +196,9 @@ export function toMarkdown(report) {
     `- **Owner:** ${owner}`,
     `- **Overall Risk:** **${summary.overall_score}/100** (${summary.rating.toUpperCase()})`,
     `- **Projected Risk (Suggested Policy):** **${summary.projected_score}/100** (${summary.projected_rating.toUpperCase()})`,
+    ...(typeof summary.split_score === 'number'
+      ? [`- **Projected Risk (Least-Privilege Split):** **${summary.split_score}/100** (${summary.split_rating.toUpperCase()})`]
+      : []),
     `- **Agents Audited:** ${summary.agents}`,
     `- **Findings:** ${summary.findings} (Critical: ${summary.counts.critical}, High: ${summary.counts.high}, Medium: ${summary.counts.medium}, Low: ${summary.counts.low})`,
     '',
@@ -232,6 +250,18 @@ export function toMarkdown(report) {
     lines.push('');
     for (const rem of recommendations.removed_scopes) {
       lines.push(`- **${rem.agent}:** \`${rem.scope}\` (${rem.reason})`);
+    }
+  }
+
+  if (report.attack_paths && report.attack_paths.length > 0) {
+    lines.push('');
+    lines.push('## Attack Paths');
+    lines.push('');
+    for (const ap of report.attack_paths) {
+      lines.push(`- **[${ap.severity.toUpperCase()}] ${ap.rule_id}** — ${ap.summary}`);
+      for (const step of ap.steps) {
+        lines.push(`  ${step.step}. **${step.actor}:** ${step.action} _(${step.detail})_`);
+      }
     }
   }
 

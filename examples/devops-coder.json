@@ -1,0 +1,15 @@
+{
+  "owner": "Engineering Team (DevOps Coding Agent)",
+  "agents": [
+    {
+      "name": "pr-autopilot",
+      "scopes": ["web.browse", "shell.execute", "files.*", "accounts.manage"],
+      "delegates_to": ["deploy-bot"]
+    },
+    {
+      "name": "deploy-bot",
+      "scopes": ["code.execute", "passwords.read", "web.post"],
+      "scope_expiry_days": 180
+    }
+  ]
+}

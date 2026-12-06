@@ -5,16 +5,24 @@ import path from 'node:path';
 import { audit } from '../src/engine.js';
 import { compareReports } from '../src/diff.js';
 import { toMarkdown, toSarif, toText } from '../src/format.js';
+import { autoImportPolicy, importMcpConfig, importToolManifest } from '../src/importers.js';
 import { SEVERITY_ORDER } from '../src/policy.js';
 import { RULE_METADATA } from '../src/rules.js';
 import { MAX_INPUT_BYTES, ValidationError } from '../src/validate.js';
 
 const VALID_FORMATS = new Set(['text', 'markdown', 'json', 'sarif']);
 const VALID_FAIL_ON = new Set(['critical', 'high', 'medium', 'low']);
+const VALID_IMPORTS = new Set(['auto', 'native', 'mcp', 'tools']);
 
 function printUsage() {
   process.stderr.write(
-    'Usage: audit <file.json> [--format text|markdown|json|sarif] [--fail-on critical|high|medium|low] [--baseline <prev.json>] [--list-rules]\n'
+    'Usage: audit <file.json> [--format text|markdown|json|sarif] [--fail-on critical|high|medium|low] [--baseline <prev.json>] [--import auto|native|mcp|tools] [--list-rules] [--init-ci]\n'
+  );
+}
+
+function printCiWorkflow() {
+  process.stdout.write(
+    `name: Agent Permission Audit\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n  audit:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: "22"\n      - name: Run Agent Permission Audit (SARIF)\n        run: node bin/audit.js examples/safer.json --format sarif --fail-on high > audit.sarif\n      - name: Upload SARIF to GitHub Code Scanning\n        if: always()\n        uses: github/codeql-action/upload-sarif@v3\n        with:\n          sarif_file: audit.sarif\n`
   );
 }
 
@@ -23,6 +31,7 @@ function parseArgs(argv) {
   let format = 'text';
   let failOn = null;
   let baseline = null;
+  let importMode = 'native';
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -31,6 +40,9 @@ function parseArgs(argv) {
     }
     if (arg === '--list-rules') {
       return { listRules: true };
+    }
+    if (arg === '--init-ci') {
+      return { initCi: true };
     }
     if (arg === '--format' || arg.startsWith('--format=')) {
       const value = arg.includes('=') ? arg.split('=')[1] : argv[++i];
@@ -56,6 +68,14 @@ function parseArgs(argv) {
       baseline = value;
       continue;
     }
+    if (arg === '--import' || arg.startsWith('--import=')) {
+      const value = arg.includes('=') ? arg.split('=')[1] : argv[++i];
+      if (!value || !VALID_IMPORTS.has(value)) {
+        return { error: `Invalid --import "${value ?? ''}". Use auto, native, mcp, or tools.` };
+      }
+      importMode = value;
+      continue;
+    }
     if (arg.startsWith('-')) {
       return { error: `Unknown option "${arg}".` };
     }
@@ -69,7 +89,7 @@ function parseArgs(argv) {
     return { error: 'Missing required <file.json> argument.' };
   }
 
-  return { file, format, failOn, baseline, help: false };
+  return { file, format, failOn, baseline, importMode, help: false };
 }
 
 function exceedsThreshold(report, failOn) {
@@ -85,7 +105,7 @@ function exceedsThreshold(report, failOn) {
   return false;
 }
 
-async function readAndAuditFile(fileArg) {
+async function readAndAuditFile(fileArg, importMode = 'native') {
   const resolvedPath = path.resolve(process.cwd(), fileArg);
 
   let fileStats;
@@ -111,10 +131,18 @@ async function readAndAuditFile(fileArg) {
   }
 
   try {
-    return { report: audit(raw) };
+    let inputForAudit = raw;
+    if (importMode === 'mcp') {
+      inputForAudit = importMcpConfig(raw).policy;
+    } else if (importMode === 'tools') {
+      inputForAudit = importToolManifest(raw).policy;
+    } else if (importMode === 'auto') {
+      inputForAudit = autoImportPolicy(raw).policy;
+    }
+    return { report: audit(inputForAudit) };
   } catch (err) {
     return {
-      error: err instanceof ValidationError ? err.message : err.message,
+      error: err.message,
       isValidation: err instanceof ValidationError,
     };
   }
@@ -134,6 +162,11 @@ async function main() {
     process.exitCode = 0;
     return;
   }
+  if (parsed.initCi) {
+    printCiWorkflow();
+    process.exitCode = 0;
+    return;
+  }
   if (parsed.error) {
     process.stderr.write(`Error: ${parsed.error}\n`);
     printUsage();
@@ -141,7 +174,7 @@ async function main() {
     return;
   }
 
-  const targetRes = await readAndAuditFile(parsed.file);
+  const targetRes = await readAndAuditFile(parsed.file, parsed.importMode);
   if (targetRes.error) {
     process.stderr.write(
       targetRes.isValidation ? `${targetRes.error}\n` : `Error: ${targetRes.error}\n`
@@ -153,7 +186,7 @@ async function main() {
   const report = targetRes.report;
 
   if (parsed.baseline) {
-    const baseRes = await readAndAuditFile(parsed.baseline);
+    const baseRes = await readAndAuditFile(parsed.baseline, parsed.importMode);
     if (baseRes.error) {
       process.stderr.write(
         baseRes.isValidation ? `${baseRes.error}\n` : `Error: ${baseRes.error}\n`

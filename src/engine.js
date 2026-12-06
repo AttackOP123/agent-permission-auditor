@@ -7,6 +7,8 @@ import { analyzeCapabilities } from './capabilities.js';
 import { evaluateAgentRules } from './rules.js';
 import { SEVERITY_ORDER, buildChecklist, buildSuggestedPolicy } from './policy.js';
 import { buildDelegationGraph, compareReports, diffPolicies } from './diff.js';
+import { traceAttackPaths } from './attack-paths.js';
+import { buildSplitPolicy } from './split.js';
 
 export const SEVERITY_WEIGHTS = Object.freeze({
   critical: 0.6,
@@ -117,12 +119,13 @@ function evaluateCore(policy) {
     allFindings,
     agentResults,
     delegation_graph: buildDelegationGraph(policy, capByAgent),
+    attack_paths: traceAttackPaths(policy, capByAgent, agentResults),
   };
 }
 
 /**
- * Validates, audits, suggests a tighter policy, and re-audits the suggestion.
- * Deterministic: identical inputs always produce identical outputs.
+ * Validates, audits, suggests a tighter policy, computes least-privilege role splits,
+ * and re-audits both recommendations. Deterministic: identical inputs produce identical outputs.
  * @param {string | object} raw
  * @returns {object}
  */
@@ -133,6 +136,10 @@ export function audit(raw) {
   const { suggested_policy, removed_scopes } = buildSuggestedPolicy(policy);
   const validatedSuggested = validatePolicy(suggested_policy);
   const projectedCore = evaluateCore(validatedSuggested);
+
+  const { split_policy, split_notes } = buildSplitPolicy(policy);
+  const splitCore = evaluateCore(validatePolicy(split_policy));
+
   const checklist = buildChecklist(core.allFindings);
   const policy_diff = diffPolicies(policy, validatedSuggested);
   const comparison = compareReports(
@@ -153,9 +160,12 @@ export function audit(raw) {
       counts: core.counts,
       projected_score: projectedCore.overall_score,
       projected_rating: projectedCore.rating,
+      split_score: splitCore.overall_score,
+      split_rating: splitCore.rating,
     },
     agents: core.agentResults,
     delegation_graph: core.delegation_graph,
+    attack_paths: core.attack_paths,
     recommendations: {
       checklist,
       removed_scopes,
@@ -163,6 +173,8 @@ export function audit(raw) {
       resolved_findings: comparison.resolved,
       remaining_findings: projectedCore.allFindings,
       suggested_policy,
+      split_policy,
+      split_notes,
     },
   };
 }

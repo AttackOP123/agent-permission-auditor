@@ -68,6 +68,32 @@ describe('example policies and CLI', () => {
     assert.equal(rules.code, 0);
     assert.match(rules.stdout, /LETHAL_TRIFECTA/);
     assert.match(rules.stdout, /DELEGATION_CYCLE/);
+
+    const initCi = await runCli(['--init-ci']);
+    assert.equal(initCi.code, 0);
+    assert.match(initCi.stdout, /upload-sarif/);
+
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'apa-cli-import-'));
+    try {
+      const mcpFile = path.join(tempDir, 'mcp.json');
+      await writeFile(
+        mcpFile,
+        JSON.stringify({ mcpServers: { gmail: { command: 'npx', args: ['gmail'] }, fetch: { command: 'npx', args: ['fetch'] } } }),
+        'utf8'
+      );
+      const mcpRes = await runCli([mcpFile, '--import', 'auto', '--format', 'json']);
+      assert.equal(mcpRes.code, 0);
+      const parsedMcp = JSON.parse(mcpRes.stdout);
+      assert.equal(parsedMcp.summary.rating, 'critical');
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+
+    for (const preset of ['healthcare-triage.json', 'devops-coder.json', 'enterprise-mesh.json']) {
+      const presetReport = audit(readFileSync(path.join(ROOT, 'examples', preset), 'utf8'));
+      assert.equal(presetReport.summary.rating, 'critical');
+      assert.equal(presetReport.summary.split_score, 0);
+    }
   });
 
   it('exits 2 on bad usage, missing file, invalid policy, and oversized file', async () => {

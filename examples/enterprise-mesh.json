@@ -1,0 +1,36 @@
+{
+  "owner": "Acme Corp (5-Agent Enterprise Mesh)",
+  "agents": [
+    {
+      "name": "front-desk",
+      "scopes": ["email.read", "contacts.read"],
+      "delegates_to": ["triage-router", "calendar-assistant"]
+    },
+    {
+      "name": "triage-router",
+      "scopes": ["messages.read", "messages.send"],
+      "delegates_to": ["billing-executor"]
+    },
+    {
+      "name": "billing-executor",
+      "scopes": ["banking.read", "payments.send"],
+      "spend_limit_per_day": 1500,
+      "delegates_to": ["front-desk"]
+    },
+    {
+      "name": "calendar-assistant",
+      "scopes": ["calendar.read", "calendar.write"],
+      "requires_approval": ["calendar.write"],
+      "scope_expiry_days": 30,
+      "audit_log": true
+    },
+    {
+      "name": "home-concierge",
+      "scopes": ["location.read", "smarthome.control"],
+      "requires_approval": ["smarthome.control"],
+      "scope_expiry_days": 14,
+      "audit_log": true,
+      "data_retention_days": 30
+    }
+  ]
+}

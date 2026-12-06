@@ -66,4 +66,16 @@ describe('audit engine', () => {
     assert.equal(reAudited.summary.overall_score, report.summary.projected_score);
     assert.equal(reAudited.summary.projected_score, report.summary.projected_score);
   });
+
+  it('produces attack paths, controls summary, and split_score = 0 minimal', () => {
+    const report = audit({
+      agents: [
+        { name: 'inbox', scopes: ['email.read', 'email.send'] },
+      ],
+    });
+    assert.ok(report.attack_paths.length > 0);
+    assert.ok(report.agents[0].controls);
+    assert.equal(report.summary.split_score, 0);
+    assert.equal(report.summary.split_rating, 'minimal');
+  });
 });

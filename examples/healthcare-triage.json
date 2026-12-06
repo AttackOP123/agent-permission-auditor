@@ -1,0 +1,19 @@
+{
+  "owner": "Clinic Operations (Healthcare Triage)",
+  "agents": [
+    {
+      "name": "patient-triage-bot",
+      "scopes": ["health.read", "messages.read", "messages.send", "calendar.write"],
+      "third_party_sharing": true,
+      "data_retention_days": 180
+    },
+    {
+      "name": "scheduler",
+      "scopes": ["calendar.read", "calendar.write", "contacts.read"],
+      "requires_approval": ["calendar.write"],
+      "scope_expiry_days": 30,
+      "audit_log": true,
+      "data_retention_days": 30
+    }
+  ]
+}
