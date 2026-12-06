@@ -5,6 +5,27 @@
 import { expandScope, getScopeMeta } from './scopes.js';
 
 /**
+ * Pre-expands an agent's `requires_approval` into `true`, `false`, or a Set of concrete/raw scopes
+ * so gating lookups run in O(1) time per scope.
+ * @param {object} agent
+ * @returns {boolean | Set<string>}
+ */
+function buildApprovedScopeSet(agent) {
+  if (agent.requires_approval === true) return true;
+  if (!Array.isArray(agent.requires_approval) || agent.requires_approval.length === 0) {
+    return false;
+  }
+  const approvedSet = new Set();
+  for (const item of agent.requires_approval) {
+    approvedSet.add(item);
+    for (const concrete of expandScope(item).scopes) {
+      approvedSet.add(concrete);
+    }
+  }
+  return approvedSet;
+}
+
+/**
  * Checks whether a concrete scope (and its originating raw scope) is gated by human approval.
  * @param {object} agent
  * @param {string} rawScope
@@ -12,21 +33,9 @@ import { expandScope, getScopeMeta } from './scopes.js';
  * @returns {boolean}
  */
 export function isScopeGated(agent, rawScope, concreteScope) {
-  if (agent.requires_approval === true) return true;
-  if (!Array.isArray(agent.requires_approval) || agent.requires_approval.length === 0) {
-    return false;
-  }
-
-  for (const approved of agent.requires_approval) {
-    if (approved === concreteScope || approved === rawScope) {
-      return true;
-    }
-    const expanded = expandScope(approved);
-    if (expanded.scopes.includes(concreteScope)) {
-      return true;
-    }
-  }
-  return false;
+  const approved = buildApprovedScopeSet(agent);
+  if (typeof approved === 'boolean') return approved;
+  return approved.has(concreteScope) || approved.has(rawScope);
 }
 
 function buildOwnCapabilities(agent) {
@@ -36,6 +45,7 @@ function buildOwnCapabilities(agent) {
   const unknownScopes = [];
   const scopeGating = new Map(); // concreteScope -> boolean (true if gated)
   const capMap = new Map(); // capability -> { capability, ungated, scopes: Set, ungatedScopes: Set }
+  const approved = buildApprovedScopeSet(agent);
 
   for (const rawScope of agent.scopes) {
     const expanded = expandScope(rawScope);
@@ -52,7 +62,10 @@ function buildOwnCapabilities(agent) {
         expandedScopes.push(concrete);
       }
 
-      const gated = isScopeGated(agent, rawScope, concrete);
+      const gated =
+        typeof approved === 'boolean'
+          ? approved
+          : approved.has(concrete) || approved.has(rawScope);
       // If the same concrete scope appears via multiple entries, any ungated path makes it ungated
       const prevGated = scopeGating.has(concrete) ? scopeGating.get(concrete) : true;
       scopeGating.set(concrete, prevGated && gated);
@@ -114,8 +127,10 @@ function findCycleFrom(startName, agentByName) {
     }
   }
 
-  while (queue.length > 0) {
-    const path = queue.shift();
+  let head = 0;
+  while (head < queue.length) {
+    const path = queue[head];
+    head += 1;
     const current = path[path.length - 1];
     const currentAgent = agentByName.get(current);
     if (!currentAgent) continue;
@@ -197,8 +212,10 @@ export function analyzeCapabilities(policy) {
       }
     }
 
-    while (queue.length > 0) {
-      const { targetName, firstHop } = queue.shift();
+    let head = 0;
+    while (head < queue.length) {
+      const { targetName, firstHop } = queue[head];
+      head += 1;
       const targetAgent = agentByName.get(targetName);
       const targetOwn = ownByName.get(targetName);
       if (!targetAgent || !targetOwn) continue;
@@ -271,4 +288,39 @@ export function analyzeCapabilities(policy) {
   }
 
   return results;
+}
+
+/**
+ * Finds the shortest delegation path (array of agent names) starting from `startName`
+ * to an agent context matching `predicate`, using O(V + E) index-pointer BFS.
+ * @param {string} startName
+ * @param {Map<string, object>} capByAgent
+ * @param {(ctx: object) => boolean} predicate
+ * @returns {string[] | null}
+ */
+export function findShortestDelegationPath(startName, capByAgent, predicate) {
+  const visited = new Set([startName]);
+  const queue = [[startName]];
+  let head = 0;
+
+  while (head < queue.length) {
+    const path = queue[head];
+    head += 1;
+    const tail = path[path.length - 1];
+    const ctx = capByAgent.get(tail);
+    if (!ctx) continue;
+
+    if (predicate(ctx)) {
+      return path;
+    }
+
+    for (const next of ctx.agent.delegates_to) {
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push([...path, next]);
+      }
+    }
+  }
+
+  return null;
 }

@@ -113,6 +113,48 @@ function validateRequiresApproval(value, path, errors) {
 }
 
 /**
+ * Parses a JSON string or validates an object against MAX_INPUT_BYTES.
+ * @param {string | object} raw
+ * @returns {unknown}
+ * @throws {ValidationError}
+ */
+export function parseBoundedJson(raw) {
+  if (typeof raw === 'string') {
+    if (UTF8_ENCODER.encode(raw).length > MAX_INPUT_BYTES) {
+      throw new ValidationError([
+        { path: 'input', message: `exceeds maximum size of ${MAX_INPUT_BYTES} bytes` },
+      ]);
+    }
+    try {
+      return JSON.parse(raw);
+    } catch (err) {
+      throw new ValidationError([{ path: 'input', message: `invalid JSON (${err.message})` }]);
+    }
+  }
+  if (raw && typeof raw === 'object') {
+    if (isPlainObject(raw)) {
+      let serialized;
+      try {
+        serialized = JSON.stringify(raw);
+      } catch (err) {
+        throw new ValidationError([
+          { path: 'input', message: `cannot serialize input (${err.message})` },
+        ]);
+      }
+      if (UTF8_ENCODER.encode(serialized).length > MAX_INPUT_BYTES) {
+        throw new ValidationError([
+          { path: 'input', message: `exceeds maximum size of ${MAX_INPUT_BYTES} bytes` },
+        ]);
+      }
+    }
+    return raw;
+  }
+  throw new ValidationError([
+    { path: 'input', message: 'must be a JSON string or plain object' },
+  ]);
+}
+
+/**
  * Parses (if JSON string) and validates/normalizes a policy document using an allowlist.
  * @param {string | object} raw
  * @returns {{ owner: string, agents: Array<object> }}
@@ -120,42 +162,12 @@ function validateRequiresApproval(value, path, errors) {
  */
 export function validatePolicy(raw) {
   const errors = [];
-  let parsed;
-
-  if (typeof raw === 'string') {
-    const byteLength = UTF8_ENCODER.encode(raw).length;
-    if (byteLength > MAX_INPUT_BYTES) {
-      throw new ValidationError([
-        { path: 'input', message: `exceeds maximum size of ${MAX_INPUT_BYTES} bytes` },
-      ]);
-    }
-    try {
-      parsed = JSON.parse(raw);
-    } catch (err) {
-      throw new ValidationError([
-        { path: 'input', message: `invalid JSON (${err.message})` },
-      ]);
-    }
-  } else if (isPlainObject(raw)) {
-    let serialized;
-    try {
-      serialized = JSON.stringify(raw);
-    } catch (err) {
-      throw new ValidationError([
-        { path: 'input', message: `cannot serialize input (${err.message})` },
-      ]);
-    }
-    if (UTF8_ENCODER.encode(serialized).length > MAX_INPUT_BYTES) {
-      throw new ValidationError([
-        { path: 'input', message: `exceeds maximum size of ${MAX_INPUT_BYTES} bytes` },
-      ]);
-    }
-    parsed = raw;
-  } else {
+  if (typeof raw !== 'string' && !isPlainObject(raw)) {
     throw new ValidationError([
       { path: 'input', message: 'must be a JSON string or plain object' },
     ]);
   }
+  const parsed = parseBoundedJson(raw);
 
   if (!isPlainObject(parsed)) {
     throw new ValidationError([

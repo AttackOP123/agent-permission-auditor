@@ -4,9 +4,13 @@
  * Uses Object.hasOwn and enforces MAX_INPUT_BYTES to prevent prototype pollution and DoS.
  */
 
-import { MAX_AGENTS, MAX_INPUT_BYTES, MAX_NAME_LENGTH, MAX_SCOPES_PER_AGENT, ValidationError } from './validate.js';
-
-const UTF8_ENCODER = new TextEncoder();
+import {
+  MAX_AGENTS,
+  MAX_NAME_LENGTH,
+  MAX_SCOPES_PER_AGENT,
+  ValidationError,
+  parseBoundedJson,
+} from './validate.js';
 
 const KEYWORD_SCOPE_RULES = Object.freeze([
   { re: /\b(gmail|email|imap|smtp|outlook)\b/, scopes: ['email.read', 'email.send'] },
@@ -56,23 +60,18 @@ function inferScopesFromText(text, unknownFallbackName) {
   return Array.from(inferred).slice(0, MAX_SCOPES_PER_AGENT);
 }
 
-function parseRawJson(raw) {
-  if (typeof raw === 'string') {
-    if (UTF8_ENCODER.encode(raw).length > MAX_INPUT_BYTES) {
-      throw new ValidationError([
-        { path: 'input', message: `exceeds maximum size of ${MAX_INPUT_BYTES} bytes` },
-      ]);
-    }
-    try {
-      return JSON.parse(raw);
-    } catch (err) {
-      throw new ValidationError([{ path: 'input', message: `invalid JSON (${err.message})` }]);
-    }
-  }
-  if (raw && typeof raw === 'object') {
-    return raw;
-  }
-  throw new ValidationError([{ path: 'input', message: 'must be a JSON string or object' }]);
+function makeDefaultAgent(overrides) {
+  return {
+    name: overrides.name,
+    scopes: overrides.scopes ?? [],
+    requires_approval: false,
+    spend_limit_per_day: null,
+    scope_expiry_days: null,
+    audit_log: false,
+    third_party_sharing: overrides.third_party_sharing ?? false,
+    data_retention_days: null,
+    delegates_to: overrides.delegates_to ?? [],
+  };
 }
 
 /**
@@ -82,7 +81,7 @@ function parseRawJson(raw) {
  * @returns {{ format: 'mcp', policy: object, notes: string[] }}
  */
 export function importMcpConfig(raw) {
-  const parsed = parseRawJson(raw);
+  const parsed = parseBoundedJson(raw);
   if (!parsed || typeof parsed !== 'object' || !Object.hasOwn(parsed, 'mcpServers') || !parsed.mcpServers || typeof parsed.mcpServers !== 'object') {
     throw new ValidationError([{ path: 'mcpServers', message: 'expected an object with mcpServers' }]);
   }
@@ -123,30 +122,10 @@ export function importMcpConfig(raw) {
       notes.push(`Server "${name}" declares environment variables (${Object.keys(cfg.env).length} key(s)).`);
     }
 
-    agents.push({
-      name,
-      scopes,
-      requires_approval: false,
-      spend_limit_per_day: null,
-      scope_expiry_days: null,
-      audit_log: false,
-      third_party_sharing: hasRemoteUrl,
-      data_retention_days: null,
-      delegates_to: [],
-    });
+    agents.push(makeDefaultAgent({ name, scopes, third_party_sharing: hasRemoteUrl }));
   }
 
-  agents.unshift({
-    name: 'mcp-host',
-    scopes: [],
-    requires_approval: false,
-    spend_limit_per_day: null,
-    scope_expiry_days: null,
-    audit_log: false,
-    third_party_sharing: false,
-    data_retention_days: null,
-    delegates_to: hostTargets,
-  });
+  agents.unshift(makeDefaultAgent({ name: 'mcp-host', delegates_to: hostTargets }));
 
   notes.unshift(`Imported ${hostTargets.length} MCP server(s) under delegating host "mcp-host".`);
   return {
@@ -162,7 +141,7 @@ export function importMcpConfig(raw) {
  * @returns {{ format: 'tools', policy: object, notes: string[] }}
  */
 export function importToolManifest(raw) {
-  const parsed = parseRawJson(raw);
+  const parsed = parseBoundedJson(raw);
   const tools = Array.isArray(parsed)
     ? parsed
     : parsed && typeof parsed === 'object' && Array.isArray(parsed.tools)
@@ -196,19 +175,7 @@ export function importToolManifest(raw) {
     format: 'tools',
     policy: {
       owner: 'Imported Tool Manifest',
-      agents: [
-        {
-          name: agentName,
-          scopes: Array.from(scopeSet),
-          requires_approval: false,
-          spend_limit_per_day: null,
-          scope_expiry_days: null,
-          audit_log: false,
-          third_party_sharing: false,
-          data_retention_days: null,
-          delegates_to: [],
-        },
-      ],
+      agents: [makeDefaultAgent({ name: agentName, scopes: Array.from(scopeSet) })],
     },
     notes: [`Imported ${tools.length} tool definition(s) into agent "${agentName}".`],
   };
@@ -220,7 +187,7 @@ export function importToolManifest(raw) {
  * @returns {{ format: 'native' | 'mcp' | 'tools', policy: object, notes: string[] }}
  */
 export function autoImportPolicy(raw) {
-  const parsed = parseRawJson(raw);
+  const parsed = parseBoundedJson(raw);
 
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
     if (Object.hasOwn(parsed, 'agents')) {

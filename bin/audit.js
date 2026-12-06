@@ -26,6 +26,16 @@ function printCiWorkflow() {
   );
 }
 
+function matchOption(arg, flagName, argv, index) {
+  if (arg === flagName) {
+    return { matched: true, value: argv[index + 1], nextIndex: index + 1 };
+  }
+  if (arg.startsWith(`${flagName}=`)) {
+    return { matched: true, value: arg.slice(flagName.length + 1), nextIndex: index };
+  }
+  return { matched: false };
+}
+
 function parseArgs(argv) {
   let file = null;
   let format = 'text';
@@ -35,53 +45,50 @@ function parseArgs(argv) {
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--help' || arg === '-h') {
-      return { help: true };
-    }
-    if (arg === '--list-rules') {
-      return { listRules: true };
-    }
-    if (arg === '--init-ci') {
-      return { initCi: true };
-    }
-    if (arg === '--format' || arg.startsWith('--format=')) {
-      const value = arg.includes('=') ? arg.split('=')[1] : argv[++i];
-      if (!value || !VALID_FORMATS.has(value)) {
-        return { error: `Invalid --format "${value ?? ''}". Use text, markdown, json, or sarif.` };
+    if (arg === '--help' || arg === '-h') return { help: true };
+    if (arg === '--list-rules') return { listRules: true };
+    if (arg === '--init-ci') return { initCi: true };
+
+    const fmtOpt = matchOption(arg, '--format', argv, i);
+    if (fmtOpt.matched) {
+      i = fmtOpt.nextIndex;
+      if (!fmtOpt.value || !VALID_FORMATS.has(fmtOpt.value)) {
+        return { error: `Invalid --format "${fmtOpt.value ?? ''}". Use text, markdown, json, or sarif.` };
       }
-      format = value;
+      format = fmtOpt.value;
       continue;
     }
-    if (arg === '--fail-on' || arg.startsWith('--fail-on=')) {
-      const value = arg.includes('=') ? arg.split('=')[1] : argv[++i];
-      if (!value || !VALID_FAIL_ON.has(value)) {
-        return { error: `Invalid --fail-on "${value ?? ''}". Use critical, high, medium, or low.` };
+
+    const failOpt = matchOption(arg, '--fail-on', argv, i);
+    if (failOpt.matched) {
+      i = failOpt.nextIndex;
+      if (!failOpt.value || !VALID_FAIL_ON.has(failOpt.value)) {
+        return { error: `Invalid --fail-on "${failOpt.value ?? ''}". Use critical, high, medium, or low.` };
       }
-      failOn = value;
+      failOn = failOpt.value;
       continue;
     }
-    if (arg === '--baseline' || arg.startsWith('--baseline=')) {
-      const value = arg.includes('=') ? arg.split('=')[1] : argv[++i];
-      if (!value) {
-        return { error: 'Missing file path after --baseline.' };
-      }
-      baseline = value;
+
+    const baseOpt = matchOption(arg, '--baseline', argv, i);
+    if (baseOpt.matched) {
+      i = baseOpt.nextIndex;
+      if (!baseOpt.value) return { error: 'Missing file path after --baseline.' };
+      baseline = baseOpt.value;
       continue;
     }
-    if (arg === '--import' || arg.startsWith('--import=')) {
-      const value = arg.includes('=') ? arg.split('=')[1] : argv[++i];
-      if (!value || !VALID_IMPORTS.has(value)) {
-        return { error: `Invalid --import "${value ?? ''}". Use auto, native, mcp, or tools.` };
+
+    const impOpt = matchOption(arg, '--import', argv, i);
+    if (impOpt.matched) {
+      i = impOpt.nextIndex;
+      if (!impOpt.value || !VALID_IMPORTS.has(impOpt.value)) {
+        return { error: `Invalid --import "${impOpt.value ?? ''}". Use auto, native, mcp, or tools.` };
       }
-      importMode = value;
+      importMode = impOpt.value;
       continue;
     }
-    if (arg.startsWith('-')) {
-      return { error: `Unknown option "${arg}".` };
-    }
-    if (file !== null) {
-      return { error: `Unexpected extra argument "${arg}".` };
-    }
+
+    if (arg.startsWith('-')) return { error: `Unknown option "${arg}".` };
+    if (file !== null) return { error: `Unexpected extra argument "${arg}".` };
     file = arg;
   }
 

@@ -4,54 +4,13 @@
  */
 
 import { ACTION_CAPABILITIES, HIGH_IMPACT_CAPABILITIES } from './scopes.js';
+import { findShortestDelegationPath } from './capabilities.js';
 
-/**
- * Finds the shortest delegation path from `sourceName` to any agent owning `capability`
- * (optionally requiring ungated access).
- * @param {string} sourceName
- * @param {string} capability
- * @param {Map<string, object>} capByAgent
- * @param {boolean} requireUngated
- * @returns {string[] | null}
- */
 function findDelegationPathToCap(sourceName, capability, capByAgent, requireUngated) {
-  const startCtx = capByAgent.get(sourceName);
-  if (!startCtx) return null;
-
-  const own = startCtx.ownMap.get(capability);
-  if (own && (!requireUngated || own.ungated)) {
-    return [sourceName];
-  }
-
-  const visited = new Set([sourceName]);
-  const queue = [];
-  for (const hop of startCtx.agent.delegates_to) {
-    if (!visited.has(hop)) {
-      visited.add(hop);
-      queue.push([sourceName, hop]);
-    }
-  }
-
-  while (queue.length > 0) {
-    const path = queue.shift();
-    const tail = path[path.length - 1];
-    const tailCtx = capByAgent.get(tail);
-    if (!tailCtx) continue;
-
-    const tailOwn = tailCtx.ownMap.get(capability);
-    if (tailOwn && (!requireUngated || tailOwn.ungated)) {
-      return path;
-    }
-
-    for (const next of tailCtx.agent.delegates_to) {
-      if (!visited.has(next)) {
-        visited.add(next);
-        queue.push([...path, next]);
-      }
-    }
-  }
-
-  return null;
+  return findShortestDelegationPath(sourceName, capByAgent, (ctx) => {
+    const own = ctx.ownMap.get(capability);
+    return Boolean(own && (!requireUngated || own.ungated));
+  });
 }
 
 function appendDelegationSteps(steps, path, startNumber) {

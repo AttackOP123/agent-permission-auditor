@@ -38,8 +38,14 @@ describe('accessibility invariants and CSP header parity', () => {
   });
 
   it('keeps DOM manipulation safe and CSP headers identical across server/serve.js and netlify.toml', () => {
-    const appJs = readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
-    assert.equal(/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/.test(appJs), false);
+    for (const fileName of ['app.js', 'dom.js', 'render-graph.js']) {
+      const jsSource = readFileSync(path.join(ROOT, 'web', fileName), 'utf8');
+      assert.equal(
+        /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/.test(jsSource),
+        false,
+        `${fileName} must never use unsafe HTML injection APIs`
+      );
+    }
 
     const netlifyToml = readFileSync(path.join(ROOT, 'netlify.toml'), 'utf8');
     for (const [headerName, headerValue] of Object.entries(SECURITY_HEADERS)) {

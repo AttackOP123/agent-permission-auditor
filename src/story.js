@@ -3,6 +3,8 @@
  * for non-security audiences. Zero dependencies and 100% deterministic.
  */
 
+import { findShortestDelegationPath } from './capabilities.js';
+
 export const EVERYDAY_RULE_LABELS = Object.freeze({
   LETHAL_TRIFECTA: Object.freeze({
     friendlyName: 'The Whisper-and-Steal Trap',
@@ -176,30 +178,6 @@ const TRIGGER_CONFIG = Object.freeze({
 
 export const SIMULATION_TRIGGERS = TRIGGER_CONFIG;
 
-function findShortestChain(startName, capByAgent, predicate) {
-  const visited = new Set([startName]);
-  const queue = [[startName]];
-
-  while (queue.length > 0) {
-    const path = queue.shift();
-    const tail = path[path.length - 1];
-    const ctx = capByAgent.get(tail);
-    if (!ctx) continue;
-
-    if (predicate(ctx)) {
-      return path;
-    }
-
-    for (const next of ctx.agent.delegates_to) {
-      if (!visited.has(next)) {
-        visited.add(next);
-        queue.push([...path, next]);
-      }
-    }
-  }
-  return null;
-}
-
 /**
  * Deterministically simulates a simulated prompt-injection trigger against a validated policy + report.
  * @param {object} policy
@@ -245,14 +223,14 @@ export function simulateAttackScenario(policy, report, triggerKey = 'auto', capB
   // falling back to ungated external_comm exfiltration.
   const actionOrder = ['money', 'credentials', 'destructive', 'execute', 'physical'];
   for (const entry of entryAgents) {
-    let sinkPath = findShortestChain(entry.name, capByAgent, (ctx) =>
+    let sinkPath = findShortestDelegationPath(entry.name, capByAgent, (ctx) =>
       actionOrder.some((cap) => ctx.ownMap.get(cap)?.ungated)
     );
     let searchOrder = actionOrder;
 
     if (!sinkPath) {
       searchOrder = ['external_comm'];
-      sinkPath = findShortestChain(entry.name, capByAgent, (ctx) =>
+      sinkPath = findShortestDelegationPath(entry.name, capByAgent, (ctx) =>
         Boolean(ctx.ownMap.get('external_comm')?.ungated)
       );
     }
