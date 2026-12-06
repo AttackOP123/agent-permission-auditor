@@ -81,5 +81,10 @@ describe('plain-language story, trust grades, and attack simulator', () => {
     const webSim = simulateAttackScenario(webPolicy, webReport, 'auto', analyzeCapabilities(webPolicy));
     assert.equal(webSim.blocked, false);
     assert.equal(webSim.trigger, 'malicious-webpage');
+
+    const credPolicy = validatePolicy({ agents: [{ name: 'leaker', scopes: ['passwords.read', 'web.post'] }] });
+    const credReport = audit(credPolicy);
+    const credStories = buildPlainLanguageStory(credReport);
+    assert.ok(credStories.some((s) => /passwords/i.test(s.title)));
   });
 });

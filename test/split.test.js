@@ -96,4 +96,42 @@ describe('role-split recommender and single-finding fixes', () => {
     const step2Finding = audit(step2).agents[0].findings.find((f) => f.id === 'CREDENTIAL_ACCESS');
     assert.equal(step2Finding, undefined);
   });
+
+  it('applySingleFix handles remaining single-rule fixes and unique split naming', () => {
+    const messy = validatePolicy({
+      agents: [
+        {
+          name: 'ops',
+          scopes: ['custom.tool', 'files.write', 'health.read'],
+          third_party_sharing: true,
+          data_retention_days: 180,
+          delegates_to: ['ops-reader'],
+        },
+        {
+          name: 'ops-reader',
+          scopes: ['email.read', 'email.send'],
+          delegates_to: ['ops'],
+        },
+      ],
+    });
+    let current = messy;
+    for (const id of ['UNKNOWN_SCOPE', 'NO_EXPIRY', 'NO_AUDIT_LOG', 'THIRD_PARTY_SHARING', 'LONG_RETENTION', 'DESTRUCTIVE_UNGATED', 'DELEGATION_CYCLE', 'NONEXISTENT_RULE']) {
+      current = applySingleFix(current, { id, agent: 'ops', scopes: ['files.write'] });
+    }
+    const afterOps = audit(current).agents.find((a) => a.name === 'ops');
+    assert.equal(afterOps.controls.audit_log, true);
+    assert.equal(afterOps.controls.third_party_sharing, false);
+    assert.equal(afterOps.controls.data_retention_days, 30);
+    assert.deepEqual(afterOps.controls.delegates_to, []);
+
+    const splitDuplicate = buildSplitPolicy(
+      validatePolicy({
+        agents: [
+          { name: 'mail', scopes: ['email.read', 'email.send'] },
+          { name: 'mail-reader', scopes: ['calendar.read'] },
+        ],
+      })
+    );
+    assert.ok(splitDuplicate.split_policy.agents.some((a) => a.name === 'mail-reader-2'));
+  });
 });

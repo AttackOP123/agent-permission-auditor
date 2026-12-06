@@ -27,7 +27,7 @@
     </div>
   </header>
 
-  <main id="main-content" class="wrap main-content">
+  <main id="main-content" class="wrap main-content" tabindex="-1">
     <section class="section-block" aria-labelledby="policy-section-heading">
       <div class="section-head">
         <h2 id="policy-section-heading">Setup Your AI Team</h2>
@@ -312,7 +312,7 @@
 
           <h3 class="panel-subheading spaced-top">Delegation &amp; Blast-Radius Topology</h3>
           <p class="panel-note">Visualizes agents, delegation arrows, cycles (dashed), and live simulated attack propagation.</p>
-          <div id="graph-wrap" class="graph-wrap"></div>
+          <div id="graph-wrap" class="graph-wrap" tabindex="0" role="region" aria-label="Delegation topology diagram"></div>
 
           <h3 class="panel-subheading spaced-top">Exploit Attack Paths</h3>
           <div id="attack-paths-container"></div>
@@ -356,7 +356,7 @@
           </div>
           <p id="suggested-mode-note" class="panel-note"></p>
           <ul id="split-notes-list" class="plain-list" hidden></ul>
-          <pre id="suggested-policy-code" class="code-view"></pre>
+          <pre id="suggested-policy-code" class="code-view" tabindex="0" aria-label="Recommended policy JSON"></pre>
         </div>
 
         <div id="panel-reference" role="tabpanel" aria-labelledby="tab-reference" class="tab-panel" hidden>

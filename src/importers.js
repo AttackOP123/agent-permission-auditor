@@ -74,14 +74,7 @@ function makeDefaultAgent(overrides) {
   };
 }
 
-/**
- * Converts a Claude Desktop / Cursor / MCP `mcpServers` config into a policy object.
- * Models the MCP host delegating to every configured server.
- * @param {string | object} raw
- * @returns {{ format: 'mcp', policy: object, notes: string[] }}
- */
-export function importMcpConfig(raw) {
-  const parsed = parseBoundedJson(raw);
+function buildMcpPolicy(parsed) {
   if (!parsed || typeof parsed !== 'object' || !Object.hasOwn(parsed, 'mcpServers') || !parsed.mcpServers || typeof parsed.mcpServers !== 'object') {
     throw new ValidationError([{ path: 'mcpServers', message: 'expected an object with mcpServers' }]);
   }
@@ -136,12 +129,16 @@ export function importMcpConfig(raw) {
 }
 
 /**
- * Converts an OpenAI / function-calling tool manifest array or `{ name, tools }` object into a policy.
- * @param {string | object | Array} raw
- * @returns {{ format: 'tools', policy: object, notes: string[] }}
+ * Converts a Claude Desktop / Cursor / MCP `mcpServers` config into a policy object.
+ * Models the MCP host delegating to every configured server.
+ * @param {string | object} raw
+ * @returns {{ format: 'mcp', policy: object, notes: string[] }}
  */
-export function importToolManifest(raw) {
-  const parsed = parseBoundedJson(raw);
+export function importMcpConfig(raw) {
+  return buildMcpPolicy(parseBoundedJson(raw));
+}
+
+function buildToolManifestPolicy(parsed) {
   const tools = Array.isArray(parsed)
     ? parsed
     : parsed && typeof parsed === 'object' && Array.isArray(parsed.tools)
@@ -182,6 +179,15 @@ export function importToolManifest(raw) {
 }
 
 /**
+ * Converts an OpenAI / function-calling tool manifest array or `{ name, tools }` object into a policy.
+ * @param {string | object | Array} raw
+ * @returns {{ format: 'tools', policy: object, notes: string[] }}
+ */
+export function importToolManifest(raw) {
+  return buildToolManifestPolicy(parseBoundedJson(raw));
+}
+
+/**
  * Automatically detects native policy JSON, MCP config, or tool manifest format.
  * @param {string | object} raw
  * @returns {{ format: 'native' | 'mcp' | 'tools', policy: object, notes: string[] }}
@@ -194,15 +200,15 @@ export function autoImportPolicy(raw) {
       return { format: 'native', policy: parsed, notes: [] };
     }
     if (Object.hasOwn(parsed, 'mcpServers')) {
-      return importMcpConfig(parsed);
+      return buildMcpPolicy(parsed);
     }
     if (Object.hasOwn(parsed, 'tools')) {
-      return importToolManifest(parsed);
+      return buildToolManifestPolicy(parsed);
     }
   }
 
   if (Array.isArray(parsed)) {
-    return importToolManifest(parsed);
+    return buildToolManifestPolicy(parsed);
   }
 
   throw new ValidationError([

@@ -201,6 +201,8 @@ export function renderMatrixAndDelegation(matrixTable, delegationContainer, repo
   }
 
   const wrap = el('div', 'table-wrap');
+  wrap.tabIndex = 0;
+  wrap.setAttribute('aria-label', 'Delegation edges table');
   const table = el('table', 'data-table');
   const edgeRows = edges.map((edge) => [
     { text: edge.from },
@@ -227,6 +229,8 @@ export function renderDiffTable(container, policyDiff) {
   }
 
   const wrap = el('div', 'table-wrap');
+  wrap.tabIndex = 0;
+  wrap.setAttribute('aria-label', 'Suggested policy changes table');
   const table = el('table', 'data-table');
   const rows = [];
   for (const item of policyDiff) {

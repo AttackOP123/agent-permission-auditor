@@ -177,5 +177,17 @@ describe('validatePolicy', () => {
         return true;
       }
     );
+
+    const circular = { agents: [{ name: 'loop', scopes: [] }] };
+    circular.self = circular;
+    assert.throws(
+      () => validatePolicy(circular),
+      (err) => err instanceof ValidationError && /circular/i.test(err.message)
+    );
+
+    assert.throws(
+      () => validatePolicy({ agents: [{ name: 'bad-list', scopes: 'not-an-array', delegates_to: ['a\u0001b'] }] }),
+      (err) => err instanceof ValidationError && err.errors.length === 2
+    );
   });
 });

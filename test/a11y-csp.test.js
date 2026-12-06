@@ -17,9 +17,11 @@ describe('accessibility invariants and CSP header parity', () => {
 
     assert.match(html, /class="skip-link"[^>]*href="#main-content"/);
     assert.match(html, /<header\b/);
-    assert.match(html, /<main\b[^>]*id="main-content"/);
+    assert.match(html, /<main\b[^>]*id="main-content"[^>]*tabindex="-1"/);
     assert.match(html, /<footer\b/);
     assert.match(html, /role="status"[^>]*aria-live="polite"/);
+    assert.match(html, /id="graph-wrap"[^>]*tabindex="0"/);
+    assert.match(html, /id="suggested-policy-code"[^>]*tabindex="0"/);
 
     // Every input/textarea/select with an id must have a matching <label for="...">
     const controlIds = [];

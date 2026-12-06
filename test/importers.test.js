@@ -81,5 +81,10 @@ describe('real-world config importers', () => {
     assert.throws(() => importMcpConfig({ mcpServers: {} }), /at least one MCP server/);
     assert.throws(() => importToolManifest({ tools: [] }), /non-empty array/);
     assert.throws(() => autoImportPolicy({ foo: 'bar' }), /unrecognized policy format/);
+
+    const tooManyServers = Object.fromEntries(
+      Array.from({ length: 50 }, (_, idx) => [`srv-${idx}`, { command: 'node', args: [] }])
+    );
+    assert.throws(() => importMcpConfig({ mcpServers: tooManyServers }), /exceeds 49 server limit/);
   });
 });
