@@ -134,14 +134,13 @@ export function audit(raw) {
   const core = evaluateCore(policy);
 
   const { suggested_policy, removed_scopes } = buildSuggestedPolicy(policy);
-  const validatedSuggested = validatePolicy(suggested_policy);
-  const projectedCore = evaluateCore(validatedSuggested);
+  const projectedCore = evaluateCore(suggested_policy);
 
-  const { split_policy, split_notes } = buildSplitPolicy(policy);
-  const splitCore = evaluateCore(validatePolicy(split_policy));
+  const { split_policy, split_notes } = buildSplitPolicy(policy, suggested_policy);
+  const splitCore = evaluateCore(split_policy);
 
   const checklist = buildChecklist(core.allFindings);
-  const policy_diff = diffPolicies(policy, validatedSuggested);
+  const policy_diff = diffPolicies(policy, suggested_policy);
   const comparison = compareReports(
     { summary: { overall_score: core.overall_score, rating: core.rating }, agents: core.agentResults },
     {

@@ -156,8 +156,8 @@ function splitAgentForLeastPrivilege(agent, usedLower, splitNotes) {
  * @param {object} policy
  * @returns {{ split_policy: object, split_notes: string[] }}
  */
-export function buildSplitPolicy(policy) {
-  const { suggested_policy } = buildSuggestedPolicy(policy);
+export function buildSplitPolicy(policy, precomputedSuggested = null) {
+  const suggested_policy = precomputedSuggested || buildSuggestedPolicy(policy).suggested_policy;
   const splitNotes = [];
   const usedLower = new Set(suggested_policy.agents.map((a) => a.name.toLowerCase()));
   const nextAgents = [];

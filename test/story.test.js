@@ -59,4 +59,27 @@ describe('plain-language story, trust grades, and attack simulator', () => {
     assert.equal(simSplit.blocked, true);
     assert.equal(simSplit.steps[simSplit.steps.length - 1].status, 'blocked');
   });
+
+  it('builds minimal stories cleanly and detects web/chat/boundary simulation triggers', () => {
+    const cleanPolicy = validatePolicy({ agents: [{ name: 'reader', scopes: ['calendar.read'] }] });
+    const cleanReport = audit(cleanPolicy);
+    const cleanStories = buildPlainLanguageStory(cleanReport);
+    assert.equal(cleanStories.length, 1);
+    assert.equal(cleanStories[0].severity, 'minimal');
+
+    const boundarySim = simulateAttackScenario(
+      cleanPolicy,
+      cleanReport,
+      'rogue-message',
+      analyzeCapabilities(cleanPolicy)
+    );
+    assert.equal(boundarySim.blocked, true);
+    assert.equal(boundarySim.steps[0].actor, 'Boundary Check');
+
+    const webPolicy = validatePolicy({ agents: [{ name: 'surfer', scopes: ['web.browse', 'email.send'] }] });
+    const webReport = audit(webPolicy);
+    const webSim = simulateAttackScenario(webPolicy, webReport, 'auto', analyzeCapabilities(webPolicy));
+    assert.equal(webSim.blocked, false);
+    assert.equal(webSim.trigger, 'malicious-webpage');
+  });
 });

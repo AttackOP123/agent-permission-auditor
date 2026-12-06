@@ -104,8 +104,22 @@ function buildOwnCapabilities(agent) {
   };
 }
 
+function reconstructPath(parentMap, startName, endName, extraSuffix = null) {
+  const path = [];
+  let cursor = endName;
+  while (cursor !== undefined) {
+    path.push(cursor);
+    if (cursor === startName) break;
+    cursor = parentMap.get(cursor);
+  }
+  path.reverse();
+  if (extraSuffix !== null) path.push(extraSuffix);
+  return path;
+}
+
 /**
  * Finds the shortest delegation cycle starting and ending at `startName`, or null if none.
+ * Uses parent-pointer BFS in O(V + E) time without copying path arrays per edge.
  * @param {string} startName
  * @param {Map<string, object>} agentByName
  * @returns {string[] | null}
@@ -114,34 +128,33 @@ function findCycleFrom(startName, agentByName) {
   const startAgent = agentByName.get(startName);
   if (!startAgent || startAgent.delegates_to.length === 0) return null;
 
+  const parentMap = new Map();
   const queue = [];
-  const visited = new Set();
 
   for (const hop of startAgent.delegates_to) {
     if (hop === startName) {
       return [startName, startName];
     }
-    if (!visited.has(hop)) {
-      visited.add(hop);
-      queue.push([startName, hop]);
+    if (!parentMap.has(hop)) {
+      parentMap.set(hop, startName);
+      queue.push(hop);
     }
   }
 
   let head = 0;
   while (head < queue.length) {
-    const path = queue[head];
+    const current = queue[head];
     head += 1;
-    const current = path[path.length - 1];
     const currentAgent = agentByName.get(current);
     if (!currentAgent) continue;
 
     for (const next of currentAgent.delegates_to) {
       if (next === startName) {
-        return [...path, startName];
+        return reconstructPath(parentMap, startName, current, startName);
       }
-      if (!visited.has(next)) {
-        visited.add(next);
-        queue.push([...path, next]);
+      if (!parentMap.has(next)) {
+        parentMap.set(next, current);
+        queue.push(next);
       }
     }
   }
@@ -292,7 +305,7 @@ export function analyzeCapabilities(policy) {
 
 /**
  * Finds the shortest delegation path (array of agent names) starting from `startName`
- * to an agent context matching `predicate`, using O(V + E) index-pointer BFS.
+ * to an agent context matching `predicate`, using O(V + E) parent-pointer BFS.
  * @param {string} startName
  * @param {Map<string, object>} capByAgent
  * @param {(ctx: object) => boolean} predicate
@@ -300,24 +313,25 @@ export function analyzeCapabilities(policy) {
  */
 export function findShortestDelegationPath(startName, capByAgent, predicate) {
   const visited = new Set([startName]);
-  const queue = [[startName]];
+  const parentMap = new Map();
+  const queue = [startName];
   let head = 0;
 
   while (head < queue.length) {
-    const path = queue[head];
+    const tail = queue[head];
     head += 1;
-    const tail = path[path.length - 1];
     const ctx = capByAgent.get(tail);
     if (!ctx) continue;
 
     if (predicate(ctx)) {
-      return path;
+      return reconstructPath(parentMap, startName, tail);
     }
 
     for (const next of ctx.agent.delegates_to) {
       if (!visited.has(next)) {
         visited.add(next);
-        queue.push([...path, next]);
+        parentMap.set(next, tail);
+        queue.push(next);
       }
     }
   }

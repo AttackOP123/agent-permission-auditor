@@ -1,6 +1,5 @@
 import { audit } from '/src/engine.js';
 import { analyzeCapabilities } from '/src/capabilities.js';
-import { compareReports } from '/src/diff.js';
 import { toMarkdown, toSarif } from '/src/format.js';
 import { autoImportPolicy } from '/src/importers.js';
 import { RULE_METADATA } from '/src/rules.js';
@@ -8,27 +7,24 @@ import { KNOWN_SCOPES, SCOPE_CATALOG, isHighImpactScope } from '/src/scopes.js';
 import { applySingleFix } from '/src/split.js';
 import {
   EVERYDAY_RULE_LABELS,
-  buildPlainLanguageStory,
   computeTrustGrade,
   simulateAttackScenario,
 } from '/src/story.js';
 import { MAX_INPUT_BYTES, ValidationError, validatePolicy } from '/src/validate.js';
-import {
-  clearNode,
-  decodeBase64Url,
-  el,
-  encodeBase64Url,
-  makeGradeBadge,
-  makeRiskMeter,
-  makeSeverityTag,
-  populateTable,
-} from './dom.js';
+import { clearNode, decodeBase64Url, el, encodeBase64Url, populateTable } from './dom.js';
 import {
   renderAttackPaths,
-  renderDiffTable,
   renderMatrixAndDelegation,
   renderTopologySvg,
 } from './render-graph.js';
+import {
+  renderAgents,
+  renderBaselineComparison,
+  renderDiffAndChecklist,
+  renderRecommendedPolicyView,
+  renderStoryboard,
+  renderSummary,
+} from './render-report.js';
 import { buildPolicyFromWizard, mergeAgentFromBuilder } from './builders.js';
 
 const THEME_STORAGE_KEY = 'apa-theme';
@@ -187,231 +183,12 @@ function initReferenceTables() {
   );
 }
 
-function renderSummary(report) {
-  clearNode(dom.summaryCards);
-  const { summary, owner } = report;
-  const isEveryday = state.audienceMode === 'everyday';
-  const currentGrade = computeTrustGrade(summary.overall_score);
-  const splitGrade = computeTrustGrade(summary.split_score);
-
-  const items = [
-    {
-      label: isEveryday ? 'Safety Grade' : 'Current risk',
-      value: isEveryday ? `${currentGrade.label} ` : `${summary.overall_score} / 100 `,
-      badge: isEveryday ? null : summary.rating,
-      grade: isEveryday ? { score: summary.overall_score, rating: summary.rating } : null,
-      meter: { score: summary.overall_score, rating: summary.rating },
-      sub: isEveryday ? `Risk score: ${summary.overall_score}/100 · ${owner}` : `Owner: ${owner}`,
-    },
-    {
-      label: 'With guardrails',
-      value: `${summary.projected_score} / 100 `,
-      badge: summary.projected_rating,
-      meter: { score: summary.projected_score, rating: summary.projected_rating },
-      sub: `${summary.overall_score - summary.projected_score} pt reduction`,
-    },
-    {
-      label: 'With role split',
-      value: isEveryday ? `${splitGrade.label} ` : `${summary.split_score} / 100 `,
-      badge: isEveryday ? null : summary.split_rating,
-      grade: isEveryday ? { score: summary.split_score, rating: summary.split_rating } : null,
-      meter: { score: summary.split_score, rating: summary.split_rating },
-      sub: `Risk score: ${summary.split_score}/100`,
-    },
-    {
-      label: isEveryday ? 'Helpers & checks' : 'Agents & findings',
-      value: `${summary.agents} ${isEveryday ? 'helpers' : 'agents'}`,
-      sub: `${summary.findings} issue${summary.findings === 1 ? '' : 's'} (${summary.counts.critical}C / ${summary.counts.high}H / ${summary.counts.medium}M / ${summary.counts.low}L)`,
-    },
-  ];
-
-  for (const item of items) {
-    const group = el('div', 'summary-item');
-    group.appendChild(el('dt', '', item.label));
-    const dd = el('dd', '', item.value);
-    if (item.grade) dd.appendChild(makeGradeBadge(item.grade.score, item.grade.rating));
-    if (item.badge) dd.appendChild(makeSeverityTag(item.badge));
-    if (item.meter) dd.appendChild(makeRiskMeter(item.meter.score, item.meter.rating));
-    dd.appendChild(el('span', 'summary-sub', item.sub));
-    group.appendChild(dd);
-    dom.summaryCards.appendChild(group);
-  }
-}
-
-function renderStoryboard(report) {
-  clearNode(dom.storyboardCards);
-  const stories = buildPlainLanguageStory(report);
-  dom.storyboardSection.hidden = stories.length === 0;
-
-  for (const story of stories) {
-    const card = el('article', `story-card sev-${story.severity}`);
-    card.appendChild(el('h4', 'story-title', story.title));
-    card.appendChild(el('p', 'story-text', story.scenario));
-    card.appendChild(el('p', 'story-outcome', story.outcome));
-    dom.storyboardCards.appendChild(card);
-  }
-}
-
-function renderBaselineComparison(report) {
-  if (!state.baselineReport) {
-    dom.baselinePanel.hidden = true;
-    dom.clearBaselineBtn.hidden = true;
-    return;
-  }
-
-  dom.clearBaselineBtn.hidden = false;
-  dom.baselinePanel.hidden = false;
-
-  const cmp = compareReports(state.baselineReport, report);
-  const sign = cmp.score_delta > 0 ? '+' : '';
-  dom.baselineDeltaBadge.textContent = `${sign}${cmp.score_delta} pts`;
-  dom.baselineDeltaBadge.className =
-    'sev-tag ' + (cmp.score_delta < 0 ? 'sev-minimal' : cmp.score_delta > 0 ? 'sev-critical' : 'sev-low');
-
-  dom.baselineSummaryText.textContent =
-    `Score changed from ${cmp.score_before}/100 (${cmp.rating_before.toUpperCase()}) to ` +
-    `${cmp.score_after}/100 (${cmp.rating_after.toUpperCase()}). ` +
-    `${cmp.resolved.length} resolved, ${cmp.added.length} newly introduced, ${cmp.unchanged.length} unchanged.`;
-
-  clearNode(dom.baselineChangesList);
-  for (const f of cmp.resolved) {
-    dom.baselineChangesList.appendChild(el('li', 'cell-gated', `Resolved: ${f.agent} (${f.id}) — ${f.title}`));
-  }
-  for (const f of cmp.added) {
-    dom.baselineChangesList.appendChild(
-      el('li', 'cell-ungated', `Added [${f.severity.toUpperCase()}]: ${f.agent} (${f.id}) — ${f.title}`)
-    );
-  }
-}
-
-function formatControlsLine(controls) {
-  if (!controls) return '';
-  const approval =
-    controls.requires_approval === true
-      ? 'all actions'
-      : Array.isArray(controls.requires_approval) && controls.requires_approval.length > 0
-        ? controls.requires_approval.join(', ')
-        : 'none';
-  const spend = controls.spend_limit_per_day === null ? 'unlimited' : `${controls.spend_limit_per_day}/day`;
-  const expiry = controls.scope_expiry_days === null ? 'never expires' : `${controls.scope_expiry_days}d`;
-  const retention = controls.data_retention_days === null ? 'unspecified' : `${controls.data_retention_days}d`;
-  return (
-    `Guardrails — Approval: ${approval} · Spend cap: ${spend} · ` +
-    `Expiry: ${expiry} · Activity log: ${controls.audit_log ? 'on' : 'off'} · ` +
-    `Retention: ${retention} · 3rd-party sharing: ${controls.third_party_sharing ? 'yes' : 'no'}`
-  );
-}
-
-function matchesFindingFilter(agentName, finding) {
-  if (state.severityFilter !== 'all' && finding.severity !== state.severityFilter) {
-    return false;
-  }
-  if (!state.searchQuery) return true;
-  const q = state.searchQuery;
-  const friendly = EVERYDAY_RULE_LABELS[finding.id]?.friendlyName.toLowerCase() || '';
-  return (
-    agentName.toLowerCase().includes(q) ||
-    finding.id.toLowerCase().includes(q) ||
-    friendly.includes(q) ||
-    finding.title.toLowerCase().includes(q) ||
-    finding.scopes.some((s) => s.toLowerCase().includes(q))
-  );
-}
-
 function handleSingleFix(finding) {
   if (!state.lastValidatedPolicy) return;
   const prevScore = state.lastReport ? state.lastReport.summary.overall_score : 0;
   const updatedPolicy = applySingleFix(state.lastValidatedPolicy, finding);
   dom.policyInput.value = JSON.stringify(updatedPolicy, null, 2);
   runAudit(`Applied fix for ${finding.id} on ${finding.agent} (was ${prevScore}/100).`);
-}
-
-function renderAgents(report) {
-  clearNode(dom.agentsContainer);
-  const isEveryday = state.audienceMode === 'everyday';
-  const isFiltered = state.severityFilter !== 'all' || state.searchQuery.length > 0;
-  let visibleCount = 0;
-
-  for (const agent of report.agents) {
-    const filteredFindings = agent.findings.filter((f) => matchesFindingFilter(agent.name, f));
-    if (isFiltered && filteredFindings.length === 0 && !agent.name.toLowerCase().includes(state.searchQuery)) {
-      continue;
-    }
-
-    visibleCount += 1;
-    const row = el('article', 'agent-row');
-    const head = el('div', 'agent-head');
-    const headLeft = el('div', 'agent-head-left');
-    headLeft.appendChild(el('h3', 'agent-name', `${agent.name} — ${agent.score}/100`));
-    headLeft.appendChild(makeRiskMeter(agent.score, agent.rating, 'agent-meter'));
-    head.appendChild(headLeft);
-    head.appendChild(
-      isEveryday ? makeGradeBadge(agent.score, agent.rating) : makeSeverityTag(agent.rating)
-    );
-    row.appendChild(head);
-
-    if (agent.controls) {
-      row.appendChild(el('p', 'agent-controls', formatControlsLine(agent.controls)));
-    }
-
-    const capSummary =
-      agent.effective_capabilities.length === 0
-        ? 'Effective capabilities: none'
-        : 'Effective capabilities: ' +
-          agent.effective_capabilities
-            .map((c) => {
-              const via = c.delegated && !c.own ? ` via ${c.firstHops.join(', ')}` : '';
-              return `${c.capability} [${c.ungated ? 'ungated' : 'gated'}${via}]`;
-            })
-            .join(', ');
-    row.appendChild(el('p', 'agent-caps', capSummary));
-
-    if (filteredFindings.length === 0) {
-      row.appendChild(
-        el('p', 'finding-text', isFiltered ? 'No findings match the current filter.' : 'No issues found.')
-      );
-    } else {
-      const list = el('ul', 'findings-table');
-      for (const f of filteredFindings) {
-        const li = el('li', `finding-row sev-${f.severity}`);
-        const headRow = el('div', 'finding-head-row');
-        const titleLine = el('div', 'finding-title-line');
-        titleLine.appendChild(makeSeverityTag(f.severity));
-        const friendly = EVERYDAY_RULE_LABELS[f.id];
-        if (isEveryday && friendly) {
-          titleLine.appendChild(el('strong', '', friendly.friendlyName));
-          titleLine.appendChild(el('span', 'finding-code', `(${f.id})`));
-        } else {
-          titleLine.appendChild(el('span', 'finding-code', f.id));
-          titleLine.appendChild(el('strong', '', f.title));
-        }
-        headRow.appendChild(titleLine);
-
-        const fixBtn = el('button', 'btn btn-quiet btn-compact', 'Apply fix');
-        fixBtn.type = 'button';
-        fixBtn.setAttribute('aria-label', `Apply fix for ${f.id} on ${agent.name}`);
-        fixBtn.addEventListener('click', () => handleSingleFix(f));
-        headRow.appendChild(fixBtn);
-
-        li.appendChild(headRow);
-        li.appendChild(
-          el('p', 'finding-text', isEveryday && friendly ? `${friendly.analogy} ${f.detail}` : f.detail)
-        );
-        li.appendChild(el('p', 'finding-meta', `Fix: ${f.fix}`));
-        if (f.scopes.length > 0) {
-          li.appendChild(el('p', 'finding-meta', `Permissions: ${f.scopes.join(', ')}`));
-        }
-        list.appendChild(li);
-      }
-      row.appendChild(list);
-    }
-
-    dom.agentsContainer.appendChild(row);
-  }
-
-  if (visibleCount === 0) {
-    dom.agentsContainer.appendChild(el('p', 'panel-note', 'No helpers or issues match the current filter.'));
-  }
 }
 
 function getActiveSimulationHighlights() {
@@ -530,85 +307,17 @@ function startAttackSimulation(autoAdvance = true) {
   state.simTimer = setTimeout(advance, 700);
 }
 
-function renderRecommendedPolicyView(report) {
-  const { suggested_policy, split_policy, split_notes } = report.recommendations;
-  const isSplit = state.recommendMode === 'split';
-  dom.modeHardenedBtn.setAttribute('aria-pressed', String(!isSplit));
-  dom.modeSplitBtn.setAttribute('aria-pressed', String(isSplit));
-
-  clearNode(dom.splitNotesList);
-  if (isSplit) {
-    dom.suggestedModeNote.textContent =
-      `Splits mixed untrusted-input/action roles and removes delegation chains ` +
-      `(projected score: ${report.summary.split_score}/100 ${report.summary.split_rating.toUpperCase()}).`;
-    if (split_notes && split_notes.length > 0) {
-      dom.splitNotesList.hidden = false;
-      for (const note of split_notes) {
-        dom.splitNotesList.appendChild(el('li', '', note));
-      }
-    } else {
-      dom.splitNotesList.hidden = true;
-    }
-    dom.suggestedPolicyCode.textContent = JSON.stringify(split_policy, null, 2);
-  } else {
-    dom.suggestedModeNote.textContent =
-      `Preserves agent topology while adding approval gates, spend caps, expiry, logging, and retention caps ` +
-      `(projected score: ${report.summary.projected_score}/100 ${report.summary.projected_rating.toUpperCase()}).`;
-    dom.splitNotesList.hidden = true;
-    dom.suggestedPolicyCode.textContent = JSON.stringify(suggested_policy, null, 2);
-  }
-}
-
-function renderDiffAndChecklist(report) {
-  const { checklist, removed_scopes, policy_diff, resolved_findings } = report.recommendations;
-  renderDiffTable(dom.diffContainer, policy_diff);
-
-  clearNode(dom.resolvedList);
-  if (!resolved_findings || resolved_findings.length === 0) {
-    dom.resolvedList.appendChild(el('li', '', 'No additional findings resolved automatically.'));
-  } else {
-    for (const f of resolved_findings) {
-      const li = el('li', '');
-      li.appendChild(makeSeverityTag(f.severity));
-      li.appendChild(document.createTextNode(` ${f.agent}: ${f.id} — ${f.title}`));
-      dom.resolvedList.appendChild(li);
-    }
-  }
-
-  clearNode(dom.checklistList);
-  if (checklist.length === 0) {
-    dom.checklistList.appendChild(el('li', 'checklist-item', 'No actions required.'));
-  } else {
-    for (const item of checklist) {
-      const li = el('li', 'checklist-item');
-      li.appendChild(makeSeverityTag(item.severity));
-      li.appendChild(document.createTextNode(` (${item.agents.join(', ')}) — ${item.action}`));
-      dom.checklistList.appendChild(li);
-    }
-  }
-
-  clearNode(dom.removedScopesList);
-  if (removed_scopes.length > 0) {
-    dom.removedScopesBlock.hidden = false;
-    for (const rem of removed_scopes) {
-      dom.removedScopesList.appendChild(el('li', '', `${rem.agent}: ${rem.scope} (${rem.reason})`));
-    }
-  } else {
-    dom.removedScopesBlock.hidden = true;
-  }
-}
-
 function rerenderAllViews() {
   if (!state.lastReport) return;
-  renderSummary(state.lastReport);
-  renderStoryboard(state.lastReport);
-  renderBaselineComparison(state.lastReport);
-  renderAgents(state.lastReport);
+  renderSummary(dom.summaryCards, state.lastReport, state.audienceMode);
+  renderStoryboard(dom.storyboardSection, dom.storyboardCards, state.lastReport);
+  renderBaselineComparison(dom, state.lastReport, state.baselineReport);
+  renderAgents(dom.agentsContainer, state.lastReport, state, handleSingleFix);
   renderTopologySvg(dom.graphWrap, state.lastReport, getActiveSimulationHighlights());
   renderAttackPaths(dom.attackPathsContainer, state.lastReport);
   renderMatrixAndDelegation(dom.matrixTable, dom.delegationContainer, state.lastReport);
-  renderDiffAndChecklist(state.lastReport);
-  renderRecommendedPolicyView(state.lastReport);
+  renderDiffAndChecklist(dom, state.lastReport);
+  renderRecommendedPolicyView(dom, state.lastReport, state.recommendMode);
   renderSimulationState();
 }
 
@@ -702,7 +411,7 @@ function readLocalJsonFile(inputEl, onText) {
     .catch((err) => setStatus(`Could not read "${file.name}" (${err.message}).`, true));
 }
 
-function setupEventListeners() {
+function bindHeaderControls() {
   dom.themeToggleBtn.addEventListener('click', () => {
     applyTheme(document.documentElement.dataset.theme !== 'dark', true);
   });
@@ -715,15 +424,86 @@ function setupEventListeners() {
   };
   dom.audienceEverydayBtn.addEventListener('click', () => setAudience('everyday'));
   dom.audienceEngineerBtn.addEventListener('click', () => setAudience('engineer'));
+}
 
+function bindInputControls() {
   const loadSelectedPreset = () => {
     const option = dom.presetSelect.options[dom.presetSelect.selectedIndex];
     loadExample(dom.presetSelect.value, option ? option.textContent : 'preset');
   };
   dom.presetSelect.addEventListener('change', loadSelectedPreset);
   document.getElementById('load-preset-btn').addEventListener('click', loadSelectedPreset);
-
   document.getElementById('audit-btn').addEventListener('click', () => runAudit());
+  document.getElementById('import-btn').addEventListener('click', () => dom.fileInput.click());
+
+  dom.fileInput.addEventListener('change', () => {
+    readLocalJsonFile(dom.fileInput, (name, text) => {
+      dom.policyInput.value = text;
+      runAudit(`Imported "${name}".`);
+    });
+  });
+
+  document.getElementById('format-btn').addEventListener('click', () => {
+    try {
+      dom.policyInput.value = JSON.stringify(JSON.parse(dom.policyInput.value), null, 2);
+      dom.jsonEditorDetails.open = true;
+      setStatus('Formatted policy JSON.');
+    } catch (err) {
+      setStatus(`Cannot format invalid JSON (${err.message}).`, true);
+    }
+  });
+
+  document.getElementById('share-btn').addEventListener('click', async () => {
+    const raw = dom.policyInput.value.trim();
+    if (!raw) {
+      setStatus('Enter a policy before generating a share link.', true);
+      return;
+    }
+    try {
+      validatePolicy(autoImportPolicy(raw).policy);
+      window.location.hash = `policy=${encodeBase64Url(raw)}`;
+    } catch (err) {
+      setStatus(`Cannot create share link (${err.message}).`, true);
+      return;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        setStatus('Copied shareable policy link to clipboard.');
+        return;
+      } catch {
+        // Fall back to reporting hash update when clipboard write is blocked
+      }
+    }
+    setStatus('Updated URL hash with shareable policy link.');
+  });
+
+  dom.taskWizardForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const res = buildPolicyFromWizard();
+    if (!res.ok) {
+      setStatus(res.error, true);
+      return;
+    }
+    dom.policyInput.value = JSON.stringify(res.policy, null, 2);
+    dom.wizardDetails.open = false;
+    runAudit('Built custom AI team from Task Wizard.');
+  });
+
+  dom.builderForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const res = mergeAgentFromBuilder(dom.policyInput.value, dom.builderScopesGrid);
+    if (!res.ok) {
+      setStatus(res.error, true);
+      return;
+    }
+    dom.policyInput.value = JSON.stringify(res.policy, null, 2);
+    dom.builderDetails.open = false;
+    runAudit(`Applied agent "${res.name}".`);
+  });
+}
+
+function bindSimulationControls() {
   document.getElementById('quick-sim-btn').addEventListener('click', () => {
     activateTab(tabButtons[1]);
     startAttackSimulation(true);
@@ -760,56 +540,13 @@ function setupEventListeners() {
     activateTab(tabButtons[1]);
     startAttackSimulation(true);
   });
+}
 
-  dom.taskWizardForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const res = buildPolicyFromWizard();
-    if (!res.ok) {
-      setStatus(res.error, true);
-      return;
-    }
-    dom.policyInput.value = JSON.stringify(res.policy, null, 2);
-    dom.wizardDetails.open = false;
-    runAudit('Built custom AI team from Task Wizard.');
-  });
-
-  document.getElementById('import-btn').addEventListener('click', () => dom.fileInput.click());
-  dom.fileInput.addEventListener('change', () => {
-    readLocalJsonFile(dom.fileInput, (name, text) => {
-      dom.policyInput.value = text;
-      runAudit(`Imported "${name}".`);
-    });
-  });
-
-  document.getElementById('share-btn').addEventListener('click', async () => {
-    const raw = dom.policyInput.value.trim();
-    if (!raw) {
-      setStatus('Enter a policy before generating a share link.', true);
-      return;
-    }
-    try {
-      validatePolicy(autoImportPolicy(raw).policy);
-      window.location.hash = `policy=${encodeBase64Url(raw)}`;
-    } catch (err) {
-      setStatus(`Cannot create share link (${err.message}).`, true);
-      return;
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      try {
-        await navigator.clipboard.writeText(window.location.href);
-        setStatus('Copied shareable policy link to clipboard.');
-        return;
-      } catch {
-        // Fall back to reporting hash update when clipboard write is blocked
-      }
-    }
-    setStatus('Updated URL hash with shareable policy link.');
-  });
-
+function bindResultsAndExports() {
   document.getElementById('set-baseline').addEventListener('click', () => {
     if (!state.lastReport) return;
     state.baselineReport = state.lastReport;
-    renderBaselineComparison(state.lastReport);
+    renderBaselineComparison(dom, state.lastReport, state.baselineReport);
     setStatus('Saved current audit result as baseline for comparison.');
   });
 
@@ -818,7 +555,7 @@ function setupEventListeners() {
     readLocalJsonFile(dom.baselineFileInput, (name, text) => {
       try {
         state.baselineReport = audit(autoImportPolicy(text).policy);
-        if (state.lastReport) renderBaselineComparison(state.lastReport);
+        if (state.lastReport) renderBaselineComparison(dom, state.lastReport, state.baselineReport);
         setStatus(`Loaded "${name}" as baseline.`);
       } catch (err) {
         setStatus(`Invalid baseline policy (${err.message}).`, true);
@@ -828,30 +565,8 @@ function setupEventListeners() {
 
   dom.clearBaselineBtn.addEventListener('click', () => {
     state.baselineReport = null;
-    if (state.lastReport) renderBaselineComparison(state.lastReport);
+    if (state.lastReport) renderBaselineComparison(dom, state.lastReport, state.baselineReport);
     setStatus('Cleared baseline comparison.');
-  });
-
-  document.getElementById('format-btn').addEventListener('click', () => {
-    try {
-      dom.policyInput.value = JSON.stringify(JSON.parse(dom.policyInput.value), null, 2);
-      dom.jsonEditorDetails.open = true;
-      setStatus('Formatted policy JSON.');
-    } catch (err) {
-      setStatus(`Cannot format invalid JSON (${err.message}).`, true);
-    }
-  });
-
-  dom.builderForm.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const res = mergeAgentFromBuilder(dom.policyInput.value, dom.builderScopesGrid);
-    if (!res.ok) {
-      setStatus(res.error, true);
-      return;
-    }
-    dom.policyInput.value = JSON.stringify(res.policy, null, 2);
-    dom.builderDetails.open = false;
-    runAudit(`Applied agent "${res.name}".`);
   });
 
   bindDownload('download-md', 'agent-permission-audit.md', 'text/markdown;charset=utf-8', 'Exported Markdown report.', toMarkdown);
@@ -864,7 +579,7 @@ function setupEventListeners() {
 
   const setRecommendMode = (mode) => {
     state.recommendMode = mode;
-    if (state.lastReport) renderRecommendedPolicyView(state.lastReport);
+    if (state.lastReport) renderRecommendedPolicyView(dom, state.lastReport, state.recommendMode);
   };
   dom.modeHardenedBtn.addEventListener('click', () => setRecommendMode('hardened'));
   dom.modeSplitBtn.addEventListener('click', () => setRecommendMode('split'));
@@ -890,20 +605,22 @@ function setupEventListeners() {
     activateTab(tabButtons[0]);
     runAudit(`Applied ${state.recommendMode === 'split' ? 'least-privilege split' : 'hardened'} policy.`);
   });
+}
 
+function bindFiltersAndTabs() {
   for (const btn of filterButtons) {
     btn.addEventListener('click', () => {
       state.severityFilter = btn.dataset.sev || 'all';
       for (const b of filterButtons) {
         b.setAttribute('aria-pressed', String(b === btn));
       }
-      if (state.lastReport) renderAgents(state.lastReport);
+      if (state.lastReport) renderAgents(dom.agentsContainer, state.lastReport, state, handleSingleFix);
     });
   }
 
   dom.findingSearchInput.addEventListener('input', () => {
     state.searchQuery = dom.findingSearchInput.value.trim().toLowerCase();
-    if (state.lastReport) renderAgents(state.lastReport);
+    if (state.lastReport) renderAgents(dom.agentsContainer, state.lastReport, state, handleSingleFix);
   });
 
   for (const tab of tabButtons) {
@@ -922,6 +639,14 @@ function setupEventListeners() {
       }
     });
   }
+}
+
+function setupEventListeners() {
+  bindHeaderControls();
+  bindInputControls();
+  bindSimulationControls();
+  bindResultsAndExports();
+  bindFiltersAndTabs();
 }
 
 function loadFromHashOrDefault() {

@@ -38,7 +38,7 @@ describe('accessibility invariants and CSP header parity', () => {
   });
 
   it('keeps DOM manipulation safe and CSP headers identical across server/serve.js and netlify.toml', () => {
-    for (const fileName of ['app.js', 'dom.js', 'render-graph.js', 'builders.js']) {
+    for (const fileName of ['app.js', 'dom.js', 'render-graph.js', 'render-report.js', 'builders.js']) {
       const jsSource = readFileSync(path.join(ROOT, 'web', fileName), 'utf8');
       assert.equal(
         /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/.test(jsSource),

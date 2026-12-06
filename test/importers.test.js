@@ -56,4 +56,30 @@ describe('real-world config importers', () => {
     assert.deepEqual(res.policy, native);
     assert.equal(importMcpConfig({ mcpServers: { browser: { command: 'npx', args: ['fetch'] } } }).format, 'mcp');
   });
+
+  it('handles object tool manifests, env notes, unknown tools, and rejects malformed inputs', () => {
+    const toolObj = autoImportPolicy({
+      name: 'custom-runner',
+      tools: [{ name: 'mystery_widget', description: 'Internal helper' }],
+    });
+    assert.equal(toolObj.format, 'tools');
+    assert.equal(toolObj.policy.agents[0].name, 'custom-runner');
+    assert.deepEqual(toolObj.policy.agents[0].scopes, ['mcp.mystery_widget']);
+
+    const mcpWithEnv = importMcpConfig({
+      mcpServers: {
+        remoteApi: {
+          command: 'npx',
+          args: ['https://example.invalid/sse'],
+          env: { API_TOKEN: 'placeholder' },
+        },
+      },
+    });
+    assert.equal(mcpWithEnv.policy.agents[1].third_party_sharing, true);
+    assert.ok(mcpWithEnv.notes.some((n) => n.includes('environment variables')));
+
+    assert.throws(() => importMcpConfig({ mcpServers: {} }), /at least one MCP server/);
+    assert.throws(() => importToolManifest({ tools: [] }), /non-empty array/);
+    assert.throws(() => autoImportPolicy({ foo: 'bar' }), /unrecognized policy format/);
+  });
 });

@@ -90,6 +90,7 @@ describe('static server security and routing', () => {
         '/app.js',
         '/dom.js',
         '/render-graph.js',
+        '/render-report.js',
         '/builders.js',
         '/src/engine.js',
         '/src/format.js',

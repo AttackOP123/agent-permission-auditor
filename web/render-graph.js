@@ -48,12 +48,14 @@ export function renderTopologySvg(container, report, simHighlights) {
   const width = Math.max(540, padX * 2 + cols * nodeW + (cols - 1) * gapX);
   const height = padY * 2 + rows * nodeH + Math.max(0, rows - 1) * gapY;
 
+  const titleLabel = `Delegation topology graph with ${agents.length} agents and ${(report.delegation_graph || []).length} delegation links`;
   const svg = svgEl('svg', {
     class: 'topology-svg',
     viewBox: `0 0 ${width} ${height}`,
     role: 'img',
-    'aria-label': `Delegation topology graph with ${agents.length} agents and ${(report.delegation_graph || []).length} delegation links`,
+    'aria-label': titleLabel,
   });
+  svg.appendChild(svgEl('title', {}, titleLabel));
 
   const defs = svgEl('defs');
   defs.appendChild(createArrowMarker('arrow-std', 'svg-arrow'));

@@ -44,6 +44,10 @@ export function makeRiskMeter(score, rating, extraClass = '') {
   meter.value = score;
   meter.className = `risk-meter risk-meter-${rating} ${extraClass}`.trim();
   meter.setAttribute('aria-label', `Risk score ${score} out of 100`);
+  meter.setAttribute('aria-valuemin', '0');
+  meter.setAttribute('aria-valuemax', '100');
+  meter.setAttribute('aria-valuenow', String(score));
+  meter.textContent = `${score} out of 100`;
   return meter;
 }
 
@@ -85,11 +89,11 @@ export function populateTable(table, headers, rows) {
 
 export function encodeBase64Url(text) {
   const bytes = new TextEncoder().encode(text);
-  let binary = '';
-  for (const b of bytes) {
-    binary += String.fromCharCode(b);
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += 8192) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
   }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  return btoa(chunks.join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
 export function decodeBase64Url(token) {
