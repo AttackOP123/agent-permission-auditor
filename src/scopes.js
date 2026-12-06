@@ -78,6 +78,32 @@ export const KNOWN_SCOPES = Object.freeze(Object.keys(SCOPE_CATALOG));
 
 const WILDCARD_RE = /^([a-z0-9_-]+)\.(?:\*|all)$/;
 
+const WILDCARD_PREFIX_MAP = new Map();
+const HIGH_IMPACT_SCOPE_SET = new Set();
+const SENSITIVE_SCOPE_SET = new Set();
+
+for (const [scope, meta] of Object.entries(SCOPE_CATALOG)) {
+  const dotIdx = scope.indexOf('.');
+  if (dotIdx > 0) {
+    const prefix = scope.slice(0, dotIdx);
+    if (!WILDCARD_PREFIX_MAP.has(prefix)) {
+      WILDCARD_PREFIX_MAP.set(prefix, []);
+    }
+    WILDCARD_PREFIX_MAP.get(prefix).push(scope);
+  }
+  const isHigh = meta.capabilities.some((cap) => HIGH_IMPACT_CAPABILITIES.has(cap));
+  if (isHigh) {
+    HIGH_IMPACT_SCOPE_SET.add(scope);
+  }
+  if (meta.sensitive || isHigh) {
+    SENSITIVE_SCOPE_SET.add(scope);
+  }
+}
+
+for (const [prefix, scopes] of WILDCARD_PREFIX_MAP.entries()) {
+  WILDCARD_PREFIX_MAP.set(prefix, Object.freeze(scopes));
+}
+
 /**
  * Checks whether a scope exists in the catalog safely.
  * @param {string} scope
@@ -124,10 +150,9 @@ export function expandScope(scope) {
 
   const match = WILDCARD_RE.exec(scope);
   if (match) {
-    const prefix = `${match[1]}.`;
-    const matched = KNOWN_SCOPES.filter((candidate) => candidate.startsWith(prefix));
+    const matched = WILDCARD_PREFIX_MAP.get(match[1]) || [];
     return {
-      scopes: matched,
+      scopes: [...matched],
       wildcard: true,
       unknown: matched.length === 0,
     };
@@ -141,23 +166,19 @@ export function expandScope(scope) {
 }
 
 /**
- * Returns true if a concrete scope grants any high-impact capability.
+ * Returns true if a concrete scope grants any high-impact capability in O(1).
  * @param {string} scope
  * @returns {boolean}
  */
 export function isHighImpactScope(scope) {
-  const meta = getScopeMeta(scope);
-  if (!meta) return false;
-  return meta.capabilities.some((cap) => HIGH_IMPACT_CAPABILITIES.has(cap));
+  return HIGH_IMPACT_SCOPE_SET.has(scope);
 }
 
 /**
- * Returns true if a concrete scope accesses sensitive data or high-impact actions.
+ * Returns true if a concrete scope accesses sensitive data or high-impact actions in O(1).
  * @param {string} scope
  * @returns {boolean}
  */
 export function isSensitiveScope(scope) {
-  const meta = getScopeMeta(scope);
-  if (!meta) return false;
-  return meta.sensitive || isHighImpactScope(scope);
+  return SENSITIVE_SCOPE_SET.has(scope);
 }

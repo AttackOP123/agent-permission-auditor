@@ -117,51 +117,6 @@ function reconstructPath(parentMap, startName, endName, extraSuffix = null) {
   return path;
 }
 
-/**
- * Finds the shortest delegation cycle starting and ending at `startName`, or null if none.
- * Uses parent-pointer BFS in O(V + E) time without copying path arrays per edge.
- * @param {string} startName
- * @param {Map<string, object>} agentByName
- * @returns {string[] | null}
- */
-function findCycleFrom(startName, agentByName) {
-  const startAgent = agentByName.get(startName);
-  if (!startAgent || startAgent.delegates_to.length === 0) return null;
-
-  const parentMap = new Map();
-  const queue = [];
-
-  for (const hop of startAgent.delegates_to) {
-    if (hop === startName) {
-      return [startName, startName];
-    }
-    if (!parentMap.has(hop)) {
-      parentMap.set(hop, startName);
-      queue.push(hop);
-    }
-  }
-
-  let head = 0;
-  while (head < queue.length) {
-    const current = queue[head];
-    head += 1;
-    const currentAgent = agentByName.get(current);
-    if (!currentAgent) continue;
-
-    for (const next of currentAgent.delegates_to) {
-      if (next === startName) {
-        return reconstructPath(parentMap, startName, current, startName);
-      }
-      if (!parentMap.has(next)) {
-        parentMap.set(next, current);
-        queue.push(next);
-      }
-    }
-  }
-
-  return null;
-}
-
 function serializeCapMap(capMap) {
   return Array.from(capMap.values());
 }
@@ -214,13 +169,20 @@ export function analyzeCapabilities(policy) {
       });
     }
 
-    // BFS across delegation edges, recording the first hop for each reachable capability
+    // Single O(V + E) BFS records transitive capabilities, first hops, and shortest cycle
     const visited = new Set([agent.name]);
+    const parentMap = new Map();
     const queue = [];
+    let cycle = null;
 
     for (const hop of agent.delegates_to) {
+      if (hop === agent.name) {
+        cycle = [agent.name, agent.name];
+        continue;
+      }
       if (!visited.has(hop)) {
         visited.add(hop);
+        parentMap.set(hop, agent.name);
         queue.push({ targetName: hop, firstHop: hop });
       }
     }
@@ -260,14 +222,15 @@ export function analyzeCapabilities(policy) {
       }
 
       for (const next of targetAgent.delegates_to) {
-        if (!visited.has(next)) {
+        if (next === agent.name && cycle === null) {
+          cycle = reconstructPath(parentMap, agent.name, targetName, agent.name);
+        } else if (!visited.has(next)) {
           visited.add(next);
+          parentMap.set(next, targetName);
           queue.push({ targetName: next, firstHop });
         }
       }
     }
-
-    const cycle = findCycleFrom(agent.name, agentByName);
 
     const finalizedOwnMap = finalizeCapMap(own.capMap);
     const finalizedEffectiveMap = new Map();

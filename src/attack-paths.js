@@ -7,6 +7,10 @@ import { ACTION_CAPABILITIES, HIGH_IMPACT_CAPABILITIES } from './scopes.js';
 import { findShortestDelegationPath } from './capabilities.js';
 
 function findDelegationPathToCap(sourceName, capability, capByAgent, requireUngated) {
+  const startOwn = capByAgent.get(sourceName)?.ownMap.get(capability);
+  if (startOwn && (!requireUngated || startOwn.ungated)) {
+    return [sourceName];
+  }
   return findShortestDelegationPath(sourceName, capByAgent, (ctx) => {
     const own = ctx.ownMap.get(capability);
     return Boolean(own && (!requireUngated || own.ungated));
@@ -27,6 +31,180 @@ function appendDelegationSteps(steps, path, startNumber) {
   return num;
 }
 
+function traceTrifectaPath(agentName, finding, capByAgent) {
+  const inputPath = findDelegationPathToCap(agentName, 'untrusted_input', capByAgent, false) || [agentName];
+  const privPath = findDelegationPathToCap(agentName, 'private_data', capByAgent, false) || [agentName];
+  const outPath = findDelegationPathToCap(agentName, 'external_comm', capByAgent, false) || [agentName];
+
+  const inputOwner = inputPath[inputPath.length - 1];
+  const privOwner = privPath[privPath.length - 1];
+  const outOwner = outPath[outPath.length - 1];
+
+  const inputScopes = capByAgent.get(inputOwner)?.ownMap.get('untrusted_input')?.scopes || [];
+  const privScopes = capByAgent.get(privOwner)?.ownMap.get('private_data')?.scopes || [];
+  const outCap = capByAgent.get(outOwner)?.ownMap.get('external_comm');
+  const outScopes = outCap?.scopes || [];
+
+  const steps = [
+    {
+      step: 1,
+      actor: inputOwner,
+      action: `Ingests attacker-controlled content via ${inputScopes.join(', ')}`,
+      detail: inputPath.length > 1 ? `Reached via ${inputPath.join(' -> ')}` : 'Direct scope',
+    },
+  ];
+  let nextStep = 2;
+  if (privPath.length > 1) {
+    nextStep = appendDelegationSteps(steps, privPath, nextStep);
+  }
+  steps.push({
+    step: nextStep,
+    actor: privOwner,
+    action: `Reads sensitive records via ${privScopes.join(', ')}`,
+    detail: 'Private data exposed to prompt context',
+  });
+  nextStep += 1;
+  if (outPath.length > 1 && outPath.join('>') !== privPath.join('>')) {
+    nextStep = appendDelegationSteps(steps, outPath, nextStep);
+  }
+  steps.push({
+    step: nextStep,
+    actor: outOwner,
+    action: `Exfiltrates payload externally via ${outScopes.join(', ')}`,
+    detail: outCap?.ungated ? 'Ungated (runs automatically)' : 'Approval-gated',
+  });
+
+  return {
+    id: `${agentName}:LETHAL_TRIFECTA`,
+    agent: agentName,
+    rule_id: 'LETHAL_TRIFECTA',
+    severity: finding.severity,
+    summary: `Untrusted input into ${agentName} can exfiltrate private data through ${outOwner}.`,
+    nodes: Array.from(new Set([...inputPath, ...privPath, ...outPath])),
+    steps,
+  };
+}
+
+function traceInjectionPath(agentName, finding, ctx, capByAgent) {
+  let targetPath = [agentName];
+  let targetCap = null;
+  for (const cap of ACTION_CAPABILITIES) {
+    const eff = ctx.effectiveMap.get(cap);
+    if (eff && eff.ungated) {
+      const candidate = findDelegationPathToCap(agentName, cap, capByAgent, true);
+      if (candidate) {
+        targetPath = candidate;
+        targetCap = cap;
+        break;
+      }
+    }
+  }
+  if (!targetCap) return null;
+
+  const inputPath = findDelegationPathToCap(agentName, 'untrusted_input', capByAgent, false) || [agentName];
+  const inputOwner = inputPath[inputPath.length - 1];
+  const inputScopes = capByAgent.get(inputOwner)?.ownMap.get('untrusted_input')?.scopes || [];
+  const sinkOwner = targetPath[targetPath.length - 1];
+  const sinkScopes = capByAgent.get(sinkOwner)?.ownMap.get(targetCap)?.ungatedScopes || [];
+
+  const steps = [
+    {
+      step: 1,
+      actor: inputOwner,
+      action: `Processes untrusted payload via ${inputScopes.join(', ')}`,
+      detail: 'Prompt-injection entry point',
+    },
+  ];
+  const nextStep = appendDelegationSteps(steps, targetPath, 2);
+  steps.push({
+    step: nextStep,
+    actor: sinkOwner,
+    action: `Executes ungated "${targetCap}" action (${sinkScopes.join(', ')})`,
+    detail: 'No human approval required',
+  });
+
+  return {
+    id: `${agentName}:INJECTION_TO_ACTION`,
+    agent: agentName,
+    rule_id: 'INJECTION_TO_ACTION',
+    severity: finding.severity,
+    summary: `Untrusted input in ${inputOwner} reaches ungated ${targetCap} on ${sinkOwner}.`,
+    nodes: Array.from(new Set([...inputPath, ...targetPath])),
+    steps,
+  };
+}
+
+function traceCredentialPath(agentName, finding, ctx, capByAgent) {
+  const outPath = findDelegationPathToCap(agentName, 'external_comm', capByAgent, true) || [agentName];
+  const outOwner = outPath[outPath.length - 1];
+  const credScopes = ctx.ownMap.get('credentials')?.scopes || [];
+  const outScopes = capByAgent.get(outOwner)?.ownMap.get('external_comm')?.ungatedScopes || [];
+
+  const steps = [
+    {
+      step: 1,
+      actor: agentName,
+      action: `Reads secrets via ${credScopes.join(', ')}`,
+      detail: 'Credential exposure',
+    },
+  ];
+  const nextStep = appendDelegationSteps(steps, outPath, 2);
+  steps.push({
+    step: nextStep,
+    actor: outOwner,
+    action: `Transmits credentials externally via ${outScopes.join(', ')}`,
+    detail: 'Ungated outbound channel',
+  });
+
+  return {
+    id: `${agentName}:CREDENTIAL_ACCESS`,
+    agent: agentName,
+    rule_id: 'CREDENTIAL_ACCESS',
+    severity: finding.severity,
+    summary: `Credentials read by ${agentName} can leave ungated via ${outOwner}.`,
+    nodes: Array.from(new Set([agentName, ...outPath])),
+    steps,
+  };
+}
+
+function traceEscalationPath(agentName, finding, ctx, capByAgent) {
+  let escalatedPath = null;
+  let escalatedCap = null;
+  for (const cap of HIGH_IMPACT_CAPABILITIES) {
+    const eff = ctx.effectiveMap.get(cap);
+    if (eff && eff.delegated && (!ctx.ownMap.has(cap) || (!ctx.ownMap.get(cap).ungated && eff.ungated))) {
+      const candidate = findDelegationPathToCap(agentName, cap, capByAgent, eff.ungated);
+      if (candidate && candidate.length > 1) {
+        escalatedPath = candidate;
+        escalatedCap = cap;
+        break;
+      }
+    }
+  }
+  if (!escalatedPath) return null;
+
+  const sinkOwner = escalatedPath[escalatedPath.length - 1];
+  const sinkScopes = capByAgent.get(sinkOwner)?.ownMap.get(escalatedCap)?.scopes || [];
+  const steps = [];
+  const nextStep = appendDelegationSteps(steps, escalatedPath, 1);
+  steps.push({
+    step: nextStep,
+    actor: sinkOwner,
+    action: `Exercises escalated "${escalatedCap}" scopes (${sinkScopes.join(', ')})`,
+    detail: `Inherited by ${agentName} via ${escalatedPath[1]}`,
+  });
+
+  return {
+    id: `${agentName}:DELEGATION_ESCALATION`,
+    agent: agentName,
+    rule_id: 'DELEGATION_ESCALATION',
+    severity: finding.severity,
+    summary: `${agentName} escalates to ${escalatedCap} along ${escalatedPath.join(' -> ')}.`,
+    nodes: escalatedPath,
+    steps,
+  };
+}
+
 /**
  * Generates deterministic attack paths for high-risk findings on an audited policy.
  * @param {object} policy
@@ -43,174 +221,17 @@ export function traceAttackPaths(policy, capByAgent, agentResults) {
     if (!ctx) continue;
 
     for (const finding of agentResult.findings) {
+      let traced = null;
       if (finding.id === 'LETHAL_TRIFECTA') {
-        const inputPath = findDelegationPathToCap(agentName, 'untrusted_input', capByAgent, false) || [agentName];
-        const privPath = findDelegationPathToCap(agentName, 'private_data', capByAgent, false) || [agentName];
-        const outPath = findDelegationPathToCap(agentName, 'external_comm', capByAgent, false) || [agentName];
-
-        const inputOwner = inputPath[inputPath.length - 1];
-        const privOwner = privPath[privPath.length - 1];
-        const outOwner = outPath[outPath.length - 1];
-
-        const inputScopes = capByAgent.get(inputOwner)?.ownMap.get('untrusted_input')?.scopes || [];
-        const privScopes = capByAgent.get(privOwner)?.ownMap.get('private_data')?.scopes || [];
-        const outCap = capByAgent.get(outOwner)?.ownMap.get('external_comm');
-        const outScopes = outCap?.scopes || [];
-
-        const steps = [
-          {
-            step: 1,
-            actor: inputOwner,
-            action: `Ingests attacker-controlled content via ${inputScopes.join(', ')}`,
-            detail: inputPath.length > 1 ? `Reached via ${inputPath.join(' -> ')}` : 'Direct scope',
-          },
-        ];
-        let nextStep = 2;
-        if (privPath.length > 1) {
-          nextStep = appendDelegationSteps(steps, privPath, nextStep);
-        }
-        steps.push({
-          step: nextStep,
-          actor: privOwner,
-          action: `Reads sensitive records via ${privScopes.join(', ')}`,
-          detail: 'Private data exposed to prompt context',
-        });
-        nextStep += 1;
-        if (outPath.length > 1 && outPath.join('>') !== privPath.join('>')) {
-          nextStep = appendDelegationSteps(steps, outPath, nextStep);
-        }
-        steps.push({
-          step: nextStep,
-          actor: outOwner,
-          action: `Exfiltrates payload externally via ${outScopes.join(', ')}`,
-          detail: outCap?.ungated ? 'Ungated (runs automatically)' : 'Approval-gated',
-        });
-
-        paths.push({
-          id: `${agentName}:LETHAL_TRIFECTA`,
-          agent: agentName,
-          rule_id: 'LETHAL_TRIFECTA',
-          severity: finding.severity,
-          summary: `Untrusted input into ${agentName} can exfiltrate private data through ${outOwner}.`,
-          nodes: Array.from(new Set([...inputPath, ...privPath, ...outPath])),
-          steps,
-        });
+        traced = traceTrifectaPath(agentName, finding, capByAgent);
       } else if (finding.id === 'INJECTION_TO_ACTION') {
-        const inputPath = findDelegationPathToCap(agentName, 'untrusted_input', capByAgent, false) || [agentName];
-        const inputOwner = inputPath[inputPath.length - 1];
-        const inputScopes = capByAgent.get(inputOwner)?.ownMap.get('untrusted_input')?.scopes || [];
-
-        let targetPath = [agentName];
-        let targetCap = null;
-        for (const cap of ACTION_CAPABILITIES) {
-          const eff = ctx.effectiveMap.get(cap);
-          if (eff && eff.ungated) {
-            const candidate = findDelegationPathToCap(agentName, cap, capByAgent, true);
-            if (candidate) {
-              targetPath = candidate;
-              targetCap = cap;
-              break;
-            }
-          }
-        }
-        if (!targetCap) continue;
-
-        const sinkOwner = targetPath[targetPath.length - 1];
-        const sinkScopes = capByAgent.get(sinkOwner)?.ownMap.get(targetCap)?.ungatedScopes || [];
-
-        const steps = [
-          {
-            step: 1,
-            actor: inputOwner,
-            action: `Processes untrusted payload via ${inputScopes.join(', ')}`,
-            detail: 'Prompt-injection entry point',
-          },
-        ];
-        const nextStep = appendDelegationSteps(steps, targetPath, 2);
-        steps.push({
-          step: nextStep,
-          actor: sinkOwner,
-          action: `Executes ungated "${targetCap}" action (${sinkScopes.join(', ')})`,
-          detail: 'No human approval required',
-        });
-
-        paths.push({
-          id: `${agentName}:INJECTION_TO_ACTION`,
-          agent: agentName,
-          rule_id: 'INJECTION_TO_ACTION',
-          severity: finding.severity,
-          summary: `Untrusted input in ${inputOwner} reaches ungated ${targetCap} on ${sinkOwner}.`,
-          nodes: Array.from(new Set([...inputPath, ...targetPath])),
-          steps,
-        });
+        traced = traceInjectionPath(agentName, finding, ctx, capByAgent);
       } else if (finding.id === 'CREDENTIAL_ACCESS' && finding.severity === 'critical') {
-        const outPath = findDelegationPathToCap(agentName, 'external_comm', capByAgent, true) || [agentName];
-        const outOwner = outPath[outPath.length - 1];
-        const credScopes = ctx.ownMap.get('credentials')?.scopes || [];
-        const outScopes = capByAgent.get(outOwner)?.ownMap.get('external_comm')?.ungatedScopes || [];
-
-        const steps = [
-          {
-            step: 1,
-            actor: agentName,
-            action: `Reads secrets via ${credScopes.join(', ')}`,
-            detail: 'Credential exposure',
-          },
-        ];
-        const nextStep = appendDelegationSteps(steps, outPath, 2);
-        steps.push({
-          step: nextStep,
-          actor: outOwner,
-          action: `Transmits credentials externally via ${outScopes.join(', ')}`,
-          detail: 'Ungated outbound channel',
-        });
-
-        paths.push({
-          id: `${agentName}:CREDENTIAL_ACCESS`,
-          agent: agentName,
-          rule_id: 'CREDENTIAL_ACCESS',
-          severity: finding.severity,
-          summary: `Credentials read by ${agentName} can leave ungated via ${outOwner}.`,
-          nodes: Array.from(new Set([agentName, ...outPath])),
-          steps,
-        });
+        traced = traceCredentialPath(agentName, finding, ctx, capByAgent);
       } else if (finding.id === 'DELEGATION_ESCALATION') {
-        let escalatedPath = null;
-        let escalatedCap = null;
-        for (const cap of HIGH_IMPACT_CAPABILITIES) {
-          const eff = ctx.effectiveMap.get(cap);
-          if (eff && eff.delegated && (!ctx.ownMap.has(cap) || (!ctx.ownMap.get(cap).ungated && eff.ungated))) {
-            const candidate = findDelegationPathToCap(agentName, cap, capByAgent, eff.ungated);
-            if (candidate && candidate.length > 1) {
-              escalatedPath = candidate;
-              escalatedCap = cap;
-              break;
-            }
-          }
-        }
-        if (!escalatedPath) continue;
-
-        const sinkOwner = escalatedPath[escalatedPath.length - 1];
-        const sinkScopes = capByAgent.get(sinkOwner)?.ownMap.get(escalatedCap)?.scopes || [];
-        const steps = [];
-        const nextStep = appendDelegationSteps(steps, escalatedPath, 1);
-        steps.push({
-          step: nextStep,
-          actor: sinkOwner,
-          action: `Exercises escalated "${escalatedCap}" scopes (${sinkScopes.join(', ')})`,
-          detail: `Inherited by ${agentName} via ${escalatedPath[1]}`,
-        });
-
-        paths.push({
-          id: `${agentName}:DELEGATION_ESCALATION`,
-          agent: agentName,
-          rule_id: 'DELEGATION_ESCALATION',
-          severity: finding.severity,
-          summary: `${agentName} escalates to ${escalatedCap} along ${escalatedPath.join(' -> ')}.`,
-          nodes: escalatedPath,
-          steps,
-        });
+        traced = traceEscalationPath(agentName, finding, ctx, capByAgent);
       }
+      if (traced) paths.push(traced);
     }
   }
 

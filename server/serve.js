@@ -29,6 +29,15 @@ export const SECURITY_HEADERS = Object.freeze({
   'Cross-Origin-Resource-Policy': 'same-origin',
 });
 
+const WEB_ROOT_EXTENSIONS = new Set(['.html', '.js', '.css']);
+const HEALTH_BODY = Buffer.from('{"status":"ok"}\n', 'utf8');
+const HEALTH_HEADERS = Object.freeze({
+  ...SECURITY_HEADERS,
+  'Content-Type': 'application/json; charset=utf-8',
+  'Content-Length': String(HEALTH_BODY.length),
+  'Cache-Control': 'no-store',
+});
+
 // eslint-disable-next-line no-control-regex
 const CONTROL_OR_NULL_RE = /[\u0000-\u001F\u007F]/;
 
@@ -76,8 +85,6 @@ export function resolvePublicPath(rawUrl, rootDir = DEFAULT_ROOT_DIR) {
 
   let targetRoot;
   let relativePath;
-
-  const WEB_ROOT_EXTENSIONS = new Set(['.html', '.js', '.css']);
 
   if (decoded === '/') {
     targetRoot = path.resolve(rootDir, 'web');
@@ -148,17 +155,11 @@ export function createServer(rootDir = DEFAULT_ROOT_DIR) {
     }
 
     if ((req.url || '').split('?')[0] === '/healthz') {
-      const healthBody = Buffer.from('{"status":"ok"}\n', 'utf8');
-      res.writeHead(200, {
-        ...SECURITY_HEADERS,
-        'Content-Type': 'application/json; charset=utf-8',
-        'Content-Length': String(healthBody.length),
-        'Cache-Control': 'no-store',
-      });
+      res.writeHead(200, HEALTH_HEADERS);
       if (method === 'HEAD') {
         res.end();
       } else {
-        res.end(healthBody);
+        res.end(HEALTH_BODY);
       }
       return;
     }

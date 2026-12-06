@@ -36,12 +36,26 @@ function matchOption(arg, flagName, argv, index) {
   return { matched: false };
 }
 
+const OPTION_VALIDATORS = Object.freeze({
+  '--format': {
+    key: 'format',
+    valid: VALID_FORMATS,
+    err: (val) => `Invalid --format "${val ?? ''}". Use text, markdown, json, or sarif.`,
+  },
+  '--fail-on': {
+    key: 'failOn',
+    valid: VALID_FAIL_ON,
+    err: (val) => `Invalid --fail-on "${val ?? ''}". Use critical, high, medium, or low.`,
+  },
+  '--import': {
+    key: 'importMode',
+    valid: VALID_IMPORTS,
+    err: (val) => `Invalid --import "${val ?? ''}". Use auto, native, mcp, or tools.`,
+  },
+});
+
 function parseArgs(argv) {
-  let file = null;
-  let format = 'text';
-  let failOn = null;
-  let baseline = null;
-  let importMode = 'native';
+  const opts = { file: null, format: 'text', failOn: null, baseline: null, importMode: 'native', help: false };
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -49,54 +63,38 @@ function parseArgs(argv) {
     if (arg === '--list-rules') return { listRules: true };
     if (arg === '--init-ci') return { initCi: true };
 
-    const fmtOpt = matchOption(arg, '--format', argv, i);
-    if (fmtOpt.matched) {
-      i = fmtOpt.nextIndex;
-      if (!fmtOpt.value || !VALID_FORMATS.has(fmtOpt.value)) {
-        return { error: `Invalid --format "${fmtOpt.value ?? ''}". Use text, markdown, json, or sarif.` };
-      }
-      format = fmtOpt.value;
-      continue;
-    }
+    const eqIdx = arg.indexOf('=');
+    const flagName = eqIdx >= 0 ? arg.slice(0, eqIdx) : arg;
 
-    const failOpt = matchOption(arg, '--fail-on', argv, i);
-    if (failOpt.matched) {
-      i = failOpt.nextIndex;
-      if (!failOpt.value || !VALID_FAIL_ON.has(failOpt.value)) {
-        return { error: `Invalid --fail-on "${failOpt.value ?? ''}". Use critical, high, medium, or low.` };
-      }
-      failOn = failOpt.value;
-      continue;
-    }
-
-    const baseOpt = matchOption(arg, '--baseline', argv, i);
-    if (baseOpt.matched) {
+    if (flagName === '--baseline') {
+      const baseOpt = matchOption(arg, '--baseline', argv, i);
       i = baseOpt.nextIndex;
       if (!baseOpt.value) return { error: 'Missing file path after --baseline.' };
-      baseline = baseOpt.value;
+      opts.baseline = baseOpt.value;
       continue;
     }
 
-    const impOpt = matchOption(arg, '--import', argv, i);
-    if (impOpt.matched) {
-      i = impOpt.nextIndex;
-      if (!impOpt.value || !VALID_IMPORTS.has(impOpt.value)) {
-        return { error: `Invalid --import "${impOpt.value ?? ''}". Use auto, native, mcp, or tools.` };
+    const spec = Object.hasOwn(OPTION_VALIDATORS, flagName) ? OPTION_VALIDATORS[flagName] : null;
+    if (spec) {
+      const matched = matchOption(arg, flagName, argv, i);
+      i = matched.nextIndex;
+      if (!matched.value || !spec.valid.has(matched.value)) {
+        return { error: spec.err(matched.value) };
       }
-      importMode = impOpt.value;
+      opts[spec.key] = matched.value;
       continue;
     }
 
     if (arg.startsWith('-')) return { error: `Unknown option "${arg}".` };
-    if (file !== null) return { error: `Unexpected extra argument "${arg}".` };
-    file = arg;
+    if (opts.file !== null) return { error: `Unexpected extra argument "${arg}".` };
+    opts.file = arg;
   }
 
-  if (!file) {
+  if (!opts.file) {
     return { error: 'Missing required <file.json> argument.' };
   }
 
-  return { file, format, failOn, baseline, importMode, help: false };
+  return opts;
 }
 
 function exceedsThreshold(report, failOn) {
@@ -155,6 +153,13 @@ async function readAndAuditFile(fileArg, importMode = 'native') {
   }
 }
 
+const FORMATTERS = Object.freeze({
+  sarif: (report, file) => JSON.stringify(toSarif(report, file), null, 2),
+  json: (report) => JSON.stringify(report, null, 2),
+  markdown: (report) => toMarkdown(report),
+  text: (report) => toText(report),
+});
+
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));
   if (parsed.help) {
@@ -204,15 +209,8 @@ async function main() {
     report.baseline_comparison = compareReports(baseRes.report, report);
   }
 
-  if (parsed.format === 'sarif') {
-    process.stdout.write(`${JSON.stringify(toSarif(report, parsed.file), null, 2)}\n`);
-  } else if (parsed.format === 'json') {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-  } else if (parsed.format === 'markdown') {
-    process.stdout.write(`${toMarkdown(report)}\n`);
-  } else {
-    process.stdout.write(`${toText(report)}\n`);
-  }
+  const formatter = FORMATTERS[parsed.format] || FORMATTERS.text;
+  process.stdout.write(`${formatter(report, parsed.file)}\n`);
 
   process.exitCode = exceedsThreshold(report, parsed.failOn) ? 1 : 0;
 }

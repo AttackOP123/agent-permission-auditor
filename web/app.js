@@ -266,7 +266,10 @@ function stopSimulationTimer() {
 }
 
 function startAttackSimulation(autoAdvance = true) {
-  if (!state.lastValidatedPolicy || !state.lastReport || !state.lastCapMap) return;
+  if (!state.lastValidatedPolicy || !state.lastReport) return;
+  if (!state.lastCapMap) {
+    state.lastCapMap = analyzeCapabilities(state.lastValidatedPolicy);
+  }
   stopSimulationTimer();
   state.simulation = simulateAttackScenario(
     state.lastValidatedPolicy,
@@ -346,7 +349,7 @@ function runAudit(statusPrefix = '') {
     const report = audit(normalized);
     state.lastReport = report;
     state.lastValidatedPolicy = normalized;
-    state.lastCapMap = analyzeCapabilities(normalized);
+    state.lastCapMap = null;
     rerenderAllViews();
     dom.resultsSection.hidden = false;
 

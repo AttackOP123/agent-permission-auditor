@@ -238,6 +238,57 @@ function gateScopesAcrossReachable(policy, sourceName, actionScopes) {
   }
 }
 
+function collectOutboundConcrete(agent, onlyUngated = false) {
+  const out = [];
+  for (const raw of agent.scopes) {
+    for (const concrete of expandScope(raw).scopes) {
+      if (!getScopeMeta(concrete)?.capabilities.includes('external_comm')) continue;
+      if (!onlyUngated || !isScopeGated(agent, raw, concrete)) {
+        out.push(concrete);
+      }
+    }
+  }
+  return out;
+}
+
+function fixCredentialAccess(next, agent) {
+  let gatedAnyOutbound = false;
+  for (const candidate of collectReachableAgents(next, agent.name)) {
+    const ungatedOutbound = collectOutboundConcrete(candidate, true);
+    if (ungatedOutbound.length > 0) {
+      candidate.requires_approval = addScopesToApproval(candidate, ungatedOutbound);
+      gatedAnyOutbound = true;
+    }
+  }
+  if (!gatedAnyOutbound) {
+    agent.scopes = agent.scopes.filter(
+      (s) => !getScopeMeta(s)?.capabilities.includes('credentials')
+    );
+    agent.delegates_to = [];
+  }
+}
+
+function fixLethalTrifecta(next, idx, agent) {
+  const usedLower = new Set(next.agents.map((a) => a.name.toLowerCase()));
+  const splitAgents = splitAgentForLeastPrivilege(agent, usedLower, []);
+  if (splitAgents.length > 1 && next.agents.length + splitAgents.length - 1 <= MAX_AGENTS) {
+    const removedName = agent.name;
+    next.agents.splice(idx, 1, ...splitAgents);
+    for (const other of next.agents) {
+      other.delegates_to = other.delegates_to.filter((target) => target !== removedName);
+    }
+    return;
+  }
+
+  const outbound = collectOutboundConcrete(agent, false);
+  if (outbound.length > 0) {
+    agent.requires_approval = addScopesToApproval(agent, outbound);
+  }
+  if (agent.delegates_to.length > 0) {
+    agent.delegates_to = [];
+  }
+}
+
 /**
  * Applies a targeted remediation fix for one specific finding without mutating input.
  * @param {object} policy
@@ -274,78 +325,24 @@ export function applySingleFix(policy, finding) {
       if (agent.spend_limit_per_day === null || agent.spend_limit_per_day > 500) {
         agent.spend_limit_per_day = 50;
       }
-      const moneyScopes = agent.scopes.filter((s) => {
-        const meta = getScopeMeta(s);
-        return meta && meta.capabilities.includes('money');
-      });
+      const moneyScopes = agent.scopes.filter((s) => getScopeMeta(s)?.capabilities.includes('money'));
       agent.requires_approval = addScopesToApproval(agent, moneyScopes);
       break;
     }
     case 'DESTRUCTIVE_UNGATED':
-    case 'INJECTION_TO_ACTION': {
+    case 'INJECTION_TO_ACTION':
       gateScopesAcrossReachable(next, agent.name, finding.scopes);
       break;
-    }
-    case 'CREDENTIAL_ACCESS': {
-      const reachable = collectReachableAgents(next, agent.name);
-      let gatedAnyOutbound = false;
-      for (const candidate of reachable) {
-        const ungatedOutbound = [];
-        for (const raw of candidate.scopes) {
-          for (const concrete of expandScope(raw).scopes) {
-            if (
-              getScopeMeta(concrete)?.capabilities.includes('external_comm') &&
-              !isScopeGated(candidate, raw, concrete)
-            ) {
-              ungatedOutbound.push(concrete);
-            }
-          }
-        }
-        if (ungatedOutbound.length > 0) {
-          candidate.requires_approval = addScopesToApproval(candidate, ungatedOutbound);
-          gatedAnyOutbound = true;
-        }
-      }
-      if (!gatedAnyOutbound) {
-        agent.scopes = agent.scopes.filter(
-          (s) => !getScopeMeta(s)?.capabilities.includes('credentials')
-        );
-        agent.delegates_to = [];
-      }
+    case 'CREDENTIAL_ACCESS':
+      fixCredentialAccess(next, agent);
       break;
-    }
     case 'DELEGATION_ESCALATION':
     case 'DELEGATION_CYCLE':
       agent.delegates_to = [];
       break;
-    case 'LETHAL_TRIFECTA': {
-      const usedLower = new Set(next.agents.map((a) => a.name.toLowerCase()));
-      const splitNotes = [];
-      const splitAgents = splitAgentForLeastPrivilege(agent, usedLower, splitNotes);
-      if (splitAgents.length > 1 && next.agents.length + splitAgents.length - 1 <= MAX_AGENTS) {
-        const removedName = agent.name;
-        next.agents.splice(idx, 1, ...splitAgents);
-        for (const other of next.agents) {
-          other.delegates_to = other.delegates_to.filter((target) => target !== removedName);
-        }
-      } else {
-        const outbound = [];
-        for (const raw of agent.scopes) {
-          for (const concrete of expandScope(raw).scopes) {
-            if (getScopeMeta(concrete)?.capabilities.includes('external_comm')) {
-              outbound.push(concrete);
-            }
-          }
-        }
-        if (outbound.length > 0) {
-          agent.requires_approval = addScopesToApproval(agent, outbound);
-        }
-        if (agent.delegates_to.length > 0) {
-          agent.delegates_to = [];
-        }
-      }
+    case 'LETHAL_TRIFECTA':
+      fixLethalTrifecta(next, idx, agent);
       break;
-    }
     default:
       break;
   }
