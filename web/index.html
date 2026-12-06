@@ -13,7 +13,7 @@
     <div class="wrap topbar-row">
       <div>
         <h1>Agent Permission Auditor</h1>
-        <p class="lede">Evaluate AI agent permissions, delegation paths, and safety guardrails.</p>
+        <p class="lede">Evaluate AI agent permissions, delegation paths, attack chains, and safety guardrails.</p>
       </div>
       <button type="button" id="theme-toggle" class="btn btn-quiet" aria-pressed="false">
         Dark mode
@@ -26,17 +26,24 @@
       <div class="section-head">
         <h2 id="policy-section-heading">Policy Configuration</h2>
         <div class="actions" role="group" aria-label="Policy input actions">
-          <button type="button" id="load-risky" class="btn btn-quiet">Risky example</button>
-          <button type="button" id="load-safer" class="btn btn-quiet">Safer example</button>
-          <button type="button" id="import-btn" class="btn btn-quiet">Import .json</button>
+          <label for="preset-select" class="sr-only">Load example preset</label>
+          <select id="preset-select" class="text-input preset-select">
+            <option value="/examples/risky.json">Example: Risky Workspace</option>
+            <option value="/examples/safer.json">Example: Safer Hardened</option>
+            <option value="/examples/healthcare-triage.json">Example: Healthcare Triage</option>
+            <option value="/examples/devops-coder.json">Example: DevOps Coding Agent</option>
+            <option value="/examples/enterprise-mesh.json">Example: 5-Agent Enterprise Mesh</option>
+          </select>
+          <button type="button" id="import-btn" class="btn btn-quiet">Import JSON / MCP</button>
           <input type="file" id="file-input" class="sr-only" accept=".json,application/json">
-          <button type="button" id="format-btn" class="btn btn-quiet">Format JSON</button>
+          <button type="button" id="format-btn" class="btn btn-quiet">Format</button>
+          <button type="button" id="share-btn" class="btn btn-quiet">Copy link</button>
           <button type="button" id="audit-btn" class="btn btn-primary">Run audit</button>
         </div>
       </div>
 
       <label for="policy-input" class="input-label">
-        Policy configuration (JSON)
+        Policy configuration (supports native policy JSON, MCP <code>mcpServers</code>, or OpenAI tool manifests)
       </label>
       <textarea
         id="policy-input"
@@ -81,11 +88,11 @@
           </div>
 
           <div class="builder-toggles">
-            <label class="check-row">
+            <label class="check-row" for="builder-audit-log">
               <input type="checkbox" id="builder-audit-log">
               <span>Enable audit logging</span>
             </label>
-            <label class="check-row">
+            <label class="check-row" for="builder-sharing">
               <input type="checkbox" id="builder-sharing">
               <span>Allow third-party sharing</span>
             </label>
@@ -140,13 +147,13 @@
             Findings
           </button>
           <button type="button" role="tab" id="tab-matrix" aria-selected="false" aria-controls="panel-matrix" tabindex="-1" class="tab-btn">
-            Capability Matrix &amp; Delegation
+            Graph, Attack Paths &amp; Matrix
           </button>
           <button type="button" role="tab" id="tab-diff" aria-selected="false" aria-controls="panel-diff" tabindex="-1" class="tab-btn">
             Policy Diff &amp; Checklist
           </button>
           <button type="button" role="tab" id="tab-suggested" aria-selected="false" aria-controls="panel-suggested" tabindex="-1" class="tab-btn">
-            Suggested Policy
+            Suggested &amp; Split Policy
           </button>
           <button type="button" role="tab" id="tab-reference" aria-selected="false" aria-controls="panel-reference" tabindex="-1" class="tab-btn">
             Rules &amp; Scopes
@@ -176,7 +183,14 @@
         </div>
 
         <div id="panel-matrix" role="tabpanel" aria-labelledby="tab-matrix" class="tab-panel" hidden>
-          <h3 class="panel-subheading">Effective Capability Matrix</h3>
+          <h3 class="panel-subheading">Delegation &amp; Blast-Radius Topology</h3>
+          <p class="panel-note">Visualizes agents, delegation arrows, cycles (dashed), and exploit paths. The tables below provide full text equivalents.</p>
+          <div id="graph-wrap" class="graph-wrap"></div>
+
+          <h3 class="panel-subheading spaced-top">Exploit Attack Paths</h3>
+          <div id="attack-paths-container"></div>
+
+          <h3 class="panel-subheading spaced-top">Effective Capability Matrix</h3>
           <p class="panel-note">Direct and delegated capabilities across each agent, indicating whether human approval is required.</p>
           <div class="table-wrap" tabindex="0" aria-label="Effective capability matrix table">
             <table id="matrix-table" class="data-table"></table>
@@ -204,12 +218,17 @@
 
         <div id="panel-suggested" role="tabpanel" aria-labelledby="tab-suggested" class="tab-panel" hidden>
           <div class="section-head">
-            <h3 class="panel-subheading">Suggested Tighter Policy</h3>
+            <div class="filter-group" role="group" aria-label="Policy recommendation mode">
+              <button type="button" id="mode-hardened" class="btn btn-filter" aria-pressed="true">Hardened Policy</button>
+              <button type="button" id="mode-split" class="btn btn-filter" aria-pressed="false">Least-Privilege Role Split</button>
+            </div>
             <div class="actions">
               <button type="button" id="copy-suggested" class="btn btn-quiet">Copy JSON</button>
               <button type="button" id="use-suggested" class="btn btn-primary">Apply &amp; re-audit</button>
             </div>
           </div>
+          <p id="suggested-mode-note" class="panel-note"></p>
+          <ul id="split-notes-list" class="plain-list" hidden></ul>
           <pre id="suggested-policy-code" class="code-view"></pre>
         </div>
 

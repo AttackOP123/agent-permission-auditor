@@ -95,8 +95,15 @@ describe('static server security and routing', () => {
         '/src/rules.js',
         '/src/policy.js',
         '/src/scopes.js',
+        '/src/diff.js',
+        '/src/attack-paths.js',
+        '/src/split.js',
+        '/src/importers.js',
         '/examples/risky.json',
         '/examples/safer.json',
+        '/examples/healthcare-triage.json',
+        '/examples/devops-coder.json',
+        '/examples/enterprise-mesh.json',
       ]) {
         const res = await fetch(`${baseUrl}${route}`);
         assert.equal(res.status, 200, `Expected ${route} to return 200`);

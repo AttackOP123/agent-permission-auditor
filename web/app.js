@@ -1,11 +1,16 @@
 import { audit } from '/src/engine.js';
 import { compareReports } from '/src/diff.js';
 import { toMarkdown, toSarif } from '/src/format.js';
+import { autoImportPolicy } from '/src/importers.js';
 import { RULE_METADATA } from '/src/rules.js';
 import { CAPABILITIES, KNOWN_SCOPES, SCOPE_CATALOG, isHighImpactScope } from '/src/scopes.js';
-import { MAX_INPUT_BYTES, ValidationError } from '/src/validate.js';
+import { applySingleFix } from '/src/split.js';
+import { MAX_INPUT_BYTES, ValidationError, validatePolicy } from '/src/validate.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const policyInput = document.getElementById('policy-input');
+const presetSelect = document.getElementById('preset-select');
 const fileInput = document.getElementById('file-input');
 const baselineFileInput = document.getElementById('baseline-file-input');
 const statusRegion = document.getElementById('status-region');
@@ -16,6 +21,8 @@ const baselineDeltaBadge = document.getElementById('baseline-delta-badge');
 const baselineSummaryText = document.getElementById('baseline-summary-text');
 const baselineChangesList = document.getElementById('baseline-changes-list');
 const agentsContainer = document.getElementById('agents-container');
+const graphWrap = document.getElementById('graph-wrap');
+const attackPathsContainer = document.getElementById('attack-paths-container');
 const matrixTable = document.getElementById('matrix-table');
 const delegationContainer = document.getElementById('delegation-container');
 const diffContainer = document.getElementById('diff-container');
@@ -24,16 +31,17 @@ const checklistList = document.getElementById('checklist-list');
 const removedScopesBlock = document.getElementById('removed-scopes-block');
 const removedScopesList = document.getElementById('removed-scopes-list');
 const suggestedPolicyCode = document.getElementById('suggested-policy-code');
+const suggestedModeNote = document.getElementById('suggested-mode-note');
+const splitNotesList = document.getElementById('split-notes-list');
 const rulesRefTable = document.getElementById('rules-ref-table');
 const scopesRefTable = document.getElementById('scopes-ref-table');
 const builderForm = document.getElementById('agent-builder-form');
 const builderScopesGrid = document.getElementById('builder-scopes-grid');
 const builderDetails = document.getElementById('agent-builder-details');
 
-const loadRiskyBtn = document.getElementById('load-risky');
-const loadSaferBtn = document.getElementById('load-safer');
 const importBtn = document.getElementById('import-btn');
 const formatBtn = document.getElementById('format-btn');
+const shareBtn = document.getElementById('share-btn');
 const auditBtn = document.getElementById('audit-btn');
 const setBaselineBtn = document.getElementById('set-baseline');
 const importBaselineBtn = document.getElementById('import-baseline');
@@ -41,6 +49,8 @@ const clearBaselineBtn = document.getElementById('clear-baseline');
 const downloadMdBtn = document.getElementById('download-md');
 const downloadJsonBtn = document.getElementById('download-json');
 const downloadSarifBtn = document.getElementById('download-sarif');
+const modeHardenedBtn = document.getElementById('mode-hardened');
+const modeSplitBtn = document.getElementById('mode-split');
 const copySuggestedBtn = document.getElementById('copy-suggested');
 const useSuggestedBtn = document.getElementById('use-suggested');
 const themeToggleBtn = document.getElementById('theme-toggle');
@@ -48,16 +58,27 @@ const findingSearchInput = document.getElementById('finding-search');
 
 const tabButtons = Array.from(document.querySelectorAll('[role="tab"]'));
 const tabPanels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
-const filterButtons = Array.from(document.querySelectorAll('.btn-filter'));
+const filterButtons = Array.from(document.querySelectorAll('.btn-filter[data-sev]'));
 
 let lastReport = null;
+let lastValidatedPolicy = null;
 let baselineReport = null;
 let activeSeverityFilter = 'all';
 let activeSearchQuery = '';
+let activeRecommendMode = 'hardened';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function svgEl(tag, attrs = {}, text) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    node.setAttribute(k, String(v));
+  }
   if (text !== undefined) node.textContent = text;
   return node;
 }
@@ -107,6 +128,25 @@ function activateTab(targetTab) {
     const panel = tabPanels.find((p) => p.id === panelId);
     if (panel) panel.hidden = !selected;
   }
+}
+
+function encodeBase64Url(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (const b of bytes) {
+    binary += String.fromCharCode(b);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function decodeBase64Url(token) {
+  const padded = token.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((token.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 function initBuilderScopes() {
@@ -183,21 +223,23 @@ function renderSummary(report) {
       sub: `Owner: ${owner}`,
     },
     {
-      label: 'After suggested fixes',
+      label: 'After hardening',
       value: `${summary.projected_score} / 100 `,
       badge: summary.projected_rating,
       meter: { score: summary.projected_score, rating: summary.projected_rating },
       sub: `${summary.overall_score - summary.projected_score} pt reduction`,
     },
     {
-      label: 'Agents',
-      value: String(summary.agents),
-      sub: `${summary.findings} finding${summary.findings === 1 ? '' : 's'} total`,
+      label: 'After role split',
+      value: `${summary.split_score} / 100 `,
+      badge: summary.split_rating,
+      meter: { score: summary.split_score, rating: summary.split_rating },
+      sub: `${summary.overall_score - summary.split_score} pt reduction`,
     },
     {
-      label: 'Severity counts',
-      value: `${summary.counts.critical} critical, ${summary.counts.high} high`,
-      sub: `${summary.counts.medium} medium, ${summary.counts.low} low`,
+      label: 'Agents & findings',
+      value: `${summary.agents} agents`,
+      sub: `${summary.findings} total (${summary.counts.critical}C / ${summary.counts.high}H / ${summary.counts.medium}M / ${summary.counts.low}L)`,
     },
   ];
 
@@ -283,6 +325,14 @@ function matchesFindingFilter(agentName, finding) {
   );
 }
 
+function handleSingleFix(finding) {
+  if (!lastValidatedPolicy) return;
+  const prevScore = lastReport ? lastReport.summary.overall_score : 0;
+  const updatedPolicy = applySingleFix(lastValidatedPolicy, finding);
+  policyInput.value = JSON.stringify(updatedPolicy, null, 2);
+  runAudit(`Applied fix for ${finding.id} on ${finding.agent} (was ${prevScore}/100).`);
+}
+
 function renderAgents(report) {
   clearNode(agentsContainer);
   let visibleCount = 0;
@@ -333,11 +383,20 @@ function renderAgents(report) {
       const list = el('ul', 'findings-table');
       for (const f of filteredFindings) {
         const li = el('li', `finding-row sev-${f.severity}`);
+        const headRow = el('div', 'finding-head-row');
         const titleLine = el('div', 'finding-title-line');
         titleLine.appendChild(makeSeverityTag(f.severity));
         titleLine.appendChild(el('span', 'finding-code', f.id));
         titleLine.appendChild(el('strong', '', f.title));
-        li.appendChild(titleLine);
+        headRow.appendChild(titleLine);
+
+        const fixBtn = el('button', 'btn btn-quiet btn-compact', 'Apply fix');
+        fixBtn.type = 'button';
+        fixBtn.setAttribute('aria-label', `Apply fix for ${f.id} on ${agent.name}`);
+        fixBtn.addEventListener('click', () => handleSingleFix(f));
+        headRow.appendChild(fixBtn);
+
+        li.appendChild(headRow);
         li.appendChild(el('p', 'finding-text', f.detail));
         li.appendChild(el('p', 'finding-meta', `Fix: ${f.fix}`));
         if (f.scopes.length > 0) {
@@ -354,6 +413,168 @@ function renderAgents(report) {
   if (visibleCount === 0) {
     agentsContainer.appendChild(el('p', 'panel-note', 'No agents or findings match the current filter.'));
   }
+}
+
+function renderTopologySvg(report) {
+  clearNode(graphWrap);
+  const agents = report.agents;
+  if (agents.length === 0) {
+    graphWrap.appendChild(el('p', 'panel-note', 'No agents in policy.'));
+    return;
+  }
+
+  const attackEdgeKeys = new Set();
+  for (const ap of report.attack_paths || []) {
+    for (let i = 0; i < ap.nodes.length - 1; i += 1) {
+      attackEdgeKeys.add(`${ap.nodes[i]}->${ap.nodes[i + 1]}`);
+    }
+  }
+
+  const cols = Math.min(3, agents.length);
+  const nodeW = 190;
+  const nodeH = 56;
+  const gapX = 56;
+  const gapY = 54;
+  const padX = 24;
+  const padY = 24;
+  const rows = Math.ceil(agents.length / cols);
+  const width = Math.max(540, padX * 2 + cols * nodeW + (cols - 1) * gapX);
+  const height = padY * 2 + rows * nodeH + Math.max(0, rows - 1) * gapY;
+
+  const svg = svgEl('svg', {
+    class: 'topology-svg',
+    viewBox: `0 0 ${width} ${height}`,
+    role: 'img',
+    'aria-label': `Delegation topology graph with ${agents.length} agents and ${(report.delegation_graph || []).length} delegation links`,
+  });
+
+  const defs = svgEl('defs');
+  const markerStd = svgEl('marker', {
+    id: 'arrow-std',
+    viewBox: '0 0 10 10',
+    refX: '9',
+    refY: '5',
+    markerWidth: '6',
+    markerHeight: '6',
+    orient: 'auto-start-reverse',
+  });
+  markerStd.appendChild(svgEl('path', { d: 'M 0 1 L 10 5 L 0 9 z', class: 'svg-arrow' }));
+  defs.appendChild(markerStd);
+
+  const markerAttack = svgEl('marker', {
+    id: 'arrow-attack',
+    viewBox: '0 0 10 10',
+    refX: '9',
+    refY: '5',
+    markerWidth: '6',
+    markerHeight: '6',
+    orient: 'auto-start-reverse',
+  });
+  markerAttack.appendChild(svgEl('path', { d: 'M 0 1 L 10 5 L 0 9 z', class: 'svg-arrow-attack' }));
+  defs.appendChild(markerAttack);
+  svg.appendChild(defs);
+
+  const positions = new Map();
+  agents.forEach((agent, index) => {
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    const x = padX + col * (nodeW + gapX);
+    const y = padY + row * (nodeH + gapY);
+    positions.set(agent.name, { x, y, cx: x + nodeW / 2, cy: y + nodeH / 2 });
+  });
+
+  for (const edge of report.delegation_graph || []) {
+    const fromPos = positions.get(edge.from);
+    const toPos = positions.get(edge.to);
+    if (!fromPos || !toPos) continue;
+
+    const dx = toPos.cx - fromPos.cx;
+    const dy = toPos.cy - fromPos.cy;
+    const dist = Math.hypot(dx, dy) || 1;
+    const ux = dx / dist;
+    const uy = dy / dist;
+
+    // Curve slightly so bidirectional edges stay distinguishable
+    const mx = (fromPos.cx + toPos.cx) / 2 - uy * 18;
+    const my = (fromPos.cy + toPos.cy) / 2 + ux * 18;
+    const x1 = fromPos.cx + ux * (nodeW * 0.42);
+    const y1 = fromPos.cy + uy * (nodeH * 0.48);
+    const x2 = toPos.cx - ux * (nodeW * 0.45);
+    const y2 = toPos.cy - uy * (nodeH * 0.52);
+
+    const isAttack = attackEdgeKeys.has(`${edge.from}->${edge.to}`);
+    const edgeClass = [
+      'svg-edge',
+      isAttack ? 'svg-edge-attack' : '',
+      edge.cycle ? 'svg-edge-cycle' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    svg.appendChild(
+      svgEl('path', {
+        d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+        class: edgeClass,
+        'marker-end': isAttack ? 'url(#arrow-attack)' : 'url(#arrow-std)',
+      })
+    );
+  }
+
+  for (const agent of agents) {
+    const pos = positions.get(agent.name);
+    const g = svgEl('g');
+    g.appendChild(
+      svgEl('rect', {
+        x: pos.x,
+        y: pos.y,
+        width: nodeW,
+        height: nodeH,
+        rx: 4,
+        class: `svg-node-box svg-node-${agent.rating}`,
+      })
+    );
+    const shortName = agent.name.length > 22 ? `${agent.name.slice(0, 20)}..` : agent.name;
+    g.appendChild(svgEl('text', { x: pos.x + 12, y: pos.y + 23, class: 'svg-node-title' }, shortName));
+    g.appendChild(
+      svgEl(
+        'text',
+        { x: pos.x + 12, y: pos.y + 41, class: 'svg-node-sub' },
+        `${agent.score}/100 ${agent.rating.toUpperCase()} (${agent.findings.length}f)`
+      )
+    );
+    svg.appendChild(g);
+  }
+
+  graphWrap.appendChild(svg);
+}
+
+function renderAttackPaths(report) {
+  clearNode(attackPathsContainer);
+  const paths = report.attack_paths || [];
+  if (paths.length === 0) {
+    attackPathsContainer.appendChild(
+      el('p', 'panel-note', 'No multi-step injection, trifecta, or delegation exploit paths detected.')
+    );
+    return;
+  }
+
+  const list = el('div', 'attack-list');
+  for (const ap of paths) {
+    const card = el('article', 'attack-card');
+    const head = el('div', 'finding-title-line');
+    head.appendChild(makeSeverityTag(ap.severity));
+    head.appendChild(el('span', 'finding-code', ap.rule_id));
+    head.appendChild(el('strong', '', ap.summary));
+    card.appendChild(head);
+
+    const ol = el('ol', 'attack-steps');
+    for (const step of ap.steps) {
+      ol.appendChild(el('li', '', `${step.actor}: ${step.action} (${step.detail})`));
+    }
+    card.appendChild(ol);
+    list.appendChild(card);
+  }
+  attackPathsContainer.appendChild(list);
 }
 
 function renderMatrixAndDelegation(report) {
@@ -441,9 +662,37 @@ function formatDiffValue(val) {
   return String(val);
 }
 
+function renderRecommendedPolicyView(report) {
+  const { suggested_policy, split_policy, split_notes } = report.recommendations;
+  const isSplit = activeRecommendMode === 'split';
+  modeHardenedBtn.setAttribute('aria-pressed', String(!isSplit));
+  modeSplitBtn.setAttribute('aria-pressed', String(isSplit));
+
+  clearNode(splitNotesList);
+  if (isSplit) {
+    suggestedModeNote.textContent =
+      `Splits mixed untrusted-input/action roles and removes delegation chains ` +
+      `(projected score: ${report.summary.split_score}/100 ${report.summary.split_rating.toUpperCase()}).`;
+    if (split_notes && split_notes.length > 0) {
+      splitNotesList.hidden = false;
+      for (const note of split_notes) {
+        splitNotesList.appendChild(el('li', '', note));
+      }
+    } else {
+      splitNotesList.hidden = true;
+    }
+    suggestedPolicyCode.textContent = JSON.stringify(split_policy, null, 2);
+  } else {
+    suggestedModeNote.textContent =
+      `Preserves agent topology while adding approval gates, spend caps, expiry, logging, and retention caps ` +
+      `(projected score: ${report.summary.projected_score}/100 ${report.summary.projected_rating.toUpperCase()}).`;
+    splitNotesList.hidden = true;
+    suggestedPolicyCode.textContent = JSON.stringify(suggested_policy, null, 2);
+  }
+}
+
 function renderDiffAndChecklist(report) {
-  const { checklist, removed_scopes, policy_diff, resolved_findings, suggested_policy } =
-    report.recommendations;
+  const { checklist, removed_scopes, policy_diff, resolved_findings } = report.recommendations;
 
   clearNode(diffContainer);
   if (!policy_diff || policy_diff.length === 0) {
@@ -510,35 +759,48 @@ function renderDiffAndChecklist(report) {
   } else {
     removedScopesBlock.hidden = true;
   }
-
-  suggestedPolicyCode.textContent = JSON.stringify(suggested_policy, null, 2);
 }
 
-function runAudit() {
+function runAudit(statusPrefix = '') {
   const raw = policyInput.value.trim();
   if (!raw) {
     resultsSection.hidden = true;
     lastReport = null;
-    setStatus('Enter a policy JSON configuration or load an example before auditing.', true);
+    lastValidatedPolicy = null;
+    setStatus('Enter a policy JSON configuration or select an example before auditing.', true);
     return;
   }
 
   try {
-    const report = audit(raw);
+    const imported = autoImportPolicy(raw);
+    const normalized = validatePolicy(imported.policy);
+    if (imported.format !== 'native') {
+      policyInput.value = JSON.stringify(normalized, null, 2);
+    }
+
+    const report = audit(normalized);
     lastReport = report;
+    lastValidatedPolicy = normalized;
     renderSummary(report);
     renderBaselineComparison(report);
     renderAgents(report);
+    renderTopologySvg(report);
+    renderAttackPaths(report);
     renderMatrixAndDelegation(report);
     renderDiffAndChecklist(report);
+    renderRecommendedPolicyView(report);
     resultsSection.hidden = false;
+
+    const importNote = imported.notes.length > 0 ? `${imported.notes.join(' ')} ` : '';
     setStatus(
-      `Audit complete: ${report.summary.overall_score}/100 (${report.summary.rating.toUpperCase()}), ` +
-        `projected ${report.summary.projected_score}/100 (${report.summary.projected_rating.toUpperCase()}).`
+      `${statusPrefix ? `${statusPrefix} ` : ''}${importNote}` +
+        `Audit complete: ${report.summary.overall_score}/100 (${report.summary.rating.toUpperCase()}), ` +
+        `hardened ${report.summary.projected_score}/100, role-split ${report.summary.split_score}/100.`
     );
   } catch (err) {
     resultsSection.hidden = true;
     lastReport = null;
+    lastValidatedPolicy = null;
     if (err instanceof ValidationError) {
       setStatus(err.message, true);
     } else {
@@ -555,10 +817,9 @@ async function loadExample(path, label) {
     }
     const text = await res.text();
     policyInput.value = text;
-    setStatus(`Loaded ${label} example.`);
-    runAudit();
+    runAudit(`Loaded ${label}.`);
   } catch (err) {
-    setStatus(`Could not load ${label} example (${err.message}).`, true);
+    setStatus(`Could not load ${label} (${err.message}).`, true);
   }
 }
 
@@ -579,9 +840,12 @@ themeToggleBtn.addEventListener('click', () => {
   applyTheme(!isDark);
 });
 
-loadRiskyBtn.addEventListener('click', () => loadExample('/examples/risky.json', 'risky'));
-loadSaferBtn.addEventListener('click', () => loadExample('/examples/safer.json', 'safer'));
-auditBtn.addEventListener('click', runAudit);
+presetSelect.addEventListener('change', () => {
+  const option = presetSelect.options[presetSelect.selectedIndex];
+  loadExample(presetSelect.value, option ? option.textContent : 'preset');
+});
+
+auditBtn.addEventListener('click', () => runAudit());
 
 importBtn.addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', async () => {
@@ -594,10 +858,31 @@ fileInput.addEventListener('change', async () => {
   }
   try {
     policyInput.value = await file.text();
-    setStatus(`Imported "${file.name}".`);
-    runAudit();
+    runAudit(`Imported "${file.name}".`);
   } catch (err) {
     setStatus(`Could not read "${file.name}" (${err.message}).`, true);
+  }
+});
+
+shareBtn.addEventListener('click', async () => {
+  const raw = policyInput.value.trim();
+  if (!raw) {
+    setStatus('Enter a policy before generating a share link.', true);
+    return;
+  }
+  try {
+    validatePolicy(autoImportPolicy(raw).policy);
+    const encoded = encodeBase64Url(raw);
+    window.location.hash = `policy=${encoded}`;
+    const shareUrl = window.location.href;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(shareUrl);
+      setStatus('Copied shareable policy link to clipboard.');
+    } else {
+      setStatus('Updated URL hash with shareable policy link.');
+    }
+  } catch (err) {
+    setStatus(`Cannot create share link (${err.message}).`, true);
   }
 });
 
@@ -619,7 +904,7 @@ baselineFileInput.addEventListener('change', async () => {
   }
   try {
     const baseText = await file.text();
-    baselineReport = audit(baseText);
+    baselineReport = audit(autoImportPolicy(baseText).policy);
     if (lastReport) {
       renderBaselineComparison(lastReport);
     }
@@ -713,7 +998,7 @@ builderForm.addEventListener('submit', (event) => {
 
   policyInput.value = JSON.stringify(policyObj, null, 2);
   builderDetails.open = false;
-  runAudit();
+  runAudit(`Applied agent "${name}".`);
 });
 
 downloadMdBtn.addEventListener('click', () => {
@@ -742,22 +1027,40 @@ downloadSarifBtn.addEventListener('click', () => {
   setStatus('Exported SARIF report.');
 });
 
+modeHardenedBtn.addEventListener('click', () => {
+  activeRecommendMode = 'hardened';
+  if (lastReport) renderRecommendedPolicyView(lastReport);
+});
+
+modeSplitBtn.addEventListener('click', () => {
+  activeRecommendMode = 'split';
+  if (lastReport) renderRecommendedPolicyView(lastReport);
+});
+
 copySuggestedBtn.addEventListener('click', async () => {
   if (!lastReport) return;
-  const text = JSON.stringify(lastReport.recommendations.suggested_policy, null, 2);
+  const target =
+    activeRecommendMode === 'split'
+      ? lastReport.recommendations.split_policy
+      : lastReport.recommendations.suggested_policy;
+  const text = JSON.stringify(target, null, 2);
   try {
     await navigator.clipboard.writeText(text);
-    setStatus('Copied suggested policy JSON to clipboard.');
+    setStatus('Copied recommended policy JSON to clipboard.');
   } catch {
-    setStatus('Clipboard unavailable; copy directly from the Suggested Policy panel.', true);
+    setStatus('Clipboard unavailable; copy directly from the policy panel.', true);
   }
 });
 
 useSuggestedBtn.addEventListener('click', () => {
   if (!lastReport) return;
-  policyInput.value = JSON.stringify(lastReport.recommendations.suggested_policy, null, 2);
+  const target =
+    activeRecommendMode === 'split'
+      ? lastReport.recommendations.split_policy
+      : lastReport.recommendations.suggested_policy;
+  policyInput.value = JSON.stringify(target, null, 2);
   activateTab(tabButtons[0]);
-  runAudit();
+  runAudit(`Applied ${activeRecommendMode === 'split' ? 'least-privilege split' : 'hardened'} policy.`);
 });
 
 for (const btn of filterButtons) {
@@ -792,7 +1095,24 @@ for (const tab of tabButtons) {
   });
 }
 
+function loadFromHashOrDefault() {
+  if (window.location.hash && window.location.hash.startsWith('#policy=')) {
+    try {
+      const token = window.location.hash.slice('#policy='.length);
+      const decoded = decodeBase64Url(token);
+      if (new TextEncoder().encode(decoded).length <= MAX_INPUT_BYTES) {
+        policyInput.value = decoded;
+        runAudit('Loaded policy from shared link.');
+        return;
+      }
+    } catch {
+      // Fall through to default example if hash is malformed
+    }
+  }
+  loadExample('/examples/risky.json', 'Risky Workspace');
+}
+
 initTheme();
 initBuilderScopes();
 initReferenceTables();
-loadExample('/examples/risky.json', 'risky');
+loadFromHashOrDefault();
